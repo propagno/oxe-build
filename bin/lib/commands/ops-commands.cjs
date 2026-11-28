@@ -525,7 +525,7 @@ function createOpsCommandRegistry(deps = {}) {
           else if (action === 'trailers') console.log(out.trailers.join('\n'));
           else if (action === 'commit' && out.dry_run) console.log(`  ${yellow}(simulação)${reset} commitaria ${out.files.length} arquivo(s): ${out.files.join(', ') || '—'}\n${out.message.split('\n').map((l) => `      ${l}`).join('\n')}\n  ${dim}nada foi preparado nem commitado${reset}`);
           else if (action === 'commit') {
-            console.log(`  ${green}✓${reset} ${out.sha.slice(0, 9)} ${out.message.split('\n')[0]} · ${out.files.length} arquivo(s) · ${out.id}${out.key ? ` (${out.key})` : ''}`);
+            console.log(`  ${green}✓${reset} ${out.sha.slice(0, 9)} ${out.message.split('\n')[0]} · ${out.merge ? `merge${out.files.length ? ` (${out.files.length} arquivo(s))` : ' sem mudança de arquivo'}` : `${out.files.length} arquivo(s)`} · ${out.id}${out.key ? ` (${out.key})` : ''}`);
             if (Array.isArray(out.other_staged) && out.other_staged.length) {
               console.log(`  ${yellow}!${reset} aviso: havia outro(s) arquivo(s) no stage fora dos paths informados (${out.other_staged.join(', ')}) — não foram incluídos neste commit`);
             }

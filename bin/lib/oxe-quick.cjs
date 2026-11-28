@@ -314,17 +314,21 @@ function commit(root, input = {}) {
   const staged = hasExplicitPaths
     ? stagedAll.filter((p) => input.paths.map(normRel).includes(normRel(p)))
     : stagedAll;
-  if (!staged.length) throw new Error('nada para commitar: passe os arquivos, --all, ou faça git add antes');
+  // oxespace 28/11: a merge in progress (MERGE_HEAD) is recorded even with an empty diff — the merge train's own merge
+  // of main into a car brings no change when the car already has main, and without it the push is not fast-forward.
+  // A merge commit is always whole: git refuses a partial commit (`--only <paths>`) during a merge.
+  const merging = spawn('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).status === 0;
+  if (!staged.length && !merging) throw new Error('nada para commitar: passe os arquivos, --all, ou faça git add antes');
   const full = originMod.appendTrailers(message, trailers(rec));
   const tmp = path.join(dirOf(root), `.commit-${rec.id}.txt`);
   fs.mkdirSync(dirOf(root), { recursive: true });
   fs.writeFileSync(tmp, full);
   // OXB-C2 #2: when explicit paths are given, commit ONLY those paths (`--only -- <paths>`) so unrelated staged files
   // (e.g. a leftover LF rewrite in index) are never swept into the quick commit.
-  const commitArgs = hasExplicitPaths ? ['commit', '-q', '-F', tmp, '--only', '--', ...input.paths] : ['commit', '-q', '-F', tmp];
+  const commitArgs = hasExplicitPaths && !merging ? ['commit', '-q', '-F', tmp, '--only', '--', ...input.paths] : ['commit', '-q', '-F', tmp];
   try { git(commitArgs); } finally { try { fs.unlinkSync(tmp); } catch { /* */ } }
   const sha = git(['rev-parse', 'HEAD']).trim();
-  return { id: rec.id, key: rec.key, sha, files: staged, message: full.trim(), ...(otherStaged.length ? { other_staged: otherStaged } : {}) };
+  return { id: rec.id, key: rec.key, sha, files: staged, message: full.trim(), ...(merging ? { merge: true } : {}), ...(otherStaged.length ? { other_staged: otherStaged } : {}) };
 }
 
 /**
