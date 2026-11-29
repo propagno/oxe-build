@@ -2806,6 +2806,7 @@ const {
   grillPaths,
   runtimeProgramPhaseEdit,
   detectMergedPrs,
+  discoverInheritedAlmConfig,
 });
 
 /**

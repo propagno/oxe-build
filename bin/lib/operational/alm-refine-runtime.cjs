@@ -123,17 +123,32 @@ function createAlmRefineRuntime(deps) {
     grillPaths,
     runtimeProgramPhaseEdit,
     detectMergedPrs,
+    discoverInheritedAlmConfig,
   } = deps;
+
+  /**
+   * oxespace 28/11: a worktree without the "alm" block inherits it the way `quick` does (--alm-dir, main worktree,
+   * PROGRAM.json forked_from, sibling worktrees) — `alm comment` failed in a lane worktree where `quick` worked.
+   */
+  function readAlmProjectConfig(projectRoot, activeSession, options = {}) {
+    let config = readProjectConfig(projectRoot) || {};
+    if (typeof discoverInheritedAlmConfig !== 'function' || (!options.almDir && config.alm)) return { config, from: null, fromKind: null };
+    const inherited = discoverInheritedAlmConfig(projectRoot, activeSession, options.almDir || null);
+    if (!inherited) return { config, from: null, fromKind: null };
+    return { config: { ...config, alm: inherited.alm }, from: inherited.from, fromKind: inherited.from_kind || null };
+  }
 
   /**
    * `oxe-cc alm status|push|sync|move|link|defect`. Async (network). With `dryRun` nothing is written anywhere.
    */
   async function runtimeAlm(projectRoot, activeSession, options = {}) {
     const lib = require('../oxe-alm.cjs');
-    const config = readProjectConfig(projectRoot) || {};
+    const { config, from: almFrom, fromKind: almFromKind } = readAlmProjectConfig(projectRoot, activeSession, options);
     const cfg = lib.almConfig(config, { defaultProgram: path.basename(path.resolve(projectRoot)) });
     const paths = resolveRuntimeArtifactPaths(projectRoot, activeSession);
-    const programDir = paths.programDir || path.join(projectRoot, '.oxe', 'program');
+    const programDir = almFrom && fs.existsSync(path.join(almFrom, '.oxe', 'program'))
+      ? path.join(almFrom, '.oxe', 'program')
+      : (paths.programDir || path.join(projectRoot, '.oxe', 'program'));
     const env = options.env || process.env;
     const problems = lib.checkConfig(cfg, env);
     if ((options.action === 'status' || !options.action) && options.ref) {
@@ -147,7 +162,7 @@ function createAlmRefineRuntime(deps) {
     }
     if (options.action === 'status' || !options.action) {
       const st = lib.readState(programDir);
-      return { configured: Boolean(cfg), provider: cfg ? cfg.provider : 'none', transport: cfg ? cfg.transport : null, problems, links: lib.links(programDir).size, pending: (st.pending || []).length, queue: lib.readQueue(programDir).ops.length, last_sync: st.last_sync || null, auto: cfg ? cfg.auto : false };
+      return { configured: Boolean(cfg), provider: cfg ? cfg.provider : 'none', transport: cfg ? cfg.transport : null, ...(almFrom ? { alm_from: almFrom, alm_from_kind: almFromKind } : {}), problems, links: lib.links(programDir).size, pending: (st.pending || []).length, queue: lib.readQueue(programDir).ops.length, last_sync: st.last_sync || null, auto: cfg ? cfg.auto : false };
     }
     if (options.action === 'queue') {
       return { provider: cfg ? cfg.provider : 'none', transport: cfg ? cfg.transport : null, ops: lib.pendingOps(programDir) };
@@ -507,7 +522,7 @@ function createAlmRefineRuntime(deps) {
     const lib = require('../oxe-alm.cjs');
     const admin = require('../oxe-alm-admin.cjs');
     if (options.action === 'usage') return admin.usageReport(projectRoot);
-    const config = readProjectConfig(projectRoot) || {};
+    const { config } = readAlmProjectConfig(projectRoot, activeSession, options);
     const cfg = lib.almConfig(config, { defaultProgram: path.basename(path.resolve(projectRoot)) });
     if (!cfg) throw new Error('ALM não configurado: veja o exemplo em oxe/templates/CONFIG.md (seção ALM) ou rode /oxe-alm setup');
     if (cfg.provider !== 'jira') throw new Error(`alm ${options.action}: por enquanto só Jira`);
@@ -599,7 +614,7 @@ function createAlmRefineRuntime(deps) {
   async function runtimeAlmMetrics(projectRoot, activeSession, options = {}) {
     const lib = require('../oxe-alm.cjs');
     const metrics = require('../oxe-alm-metrics.cjs');
-    const config = readProjectConfig(projectRoot) || {};
+    const { config } = readAlmProjectConfig(projectRoot, activeSession, options);
     const cfg = lib.almConfig(config, { defaultProgram: path.basename(path.resolve(projectRoot)) });
     if (!cfg || cfg.provider !== 'jira') throw new Error('alm metrics: precisa de alm.provider "jira"');
     const env = options.env || process.env;
@@ -659,7 +674,7 @@ function createAlmRefineRuntime(deps) {
   async function runtimeAlmRefine(projectRoot, activeSession, options = {}) {
     const lib = require('../oxe-alm.cjs');
     const refine = require('../oxe-alm-refine.cjs');
-    const config = readProjectConfig(projectRoot) || {};
+    const { config } = readAlmProjectConfig(projectRoot, activeSession, options);
     const cfg = lib.almConfig(config, { defaultProgram: path.basename(path.resolve(projectRoot)) });
     if (!cfg) throw new Error('ALM não configurado: alm refine lê os cards do Jira (alm.provider: "jira")');
     if (cfg.provider !== 'jira') throw new Error('alm refine: por enquanto só Jira');

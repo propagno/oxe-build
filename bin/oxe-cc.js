@@ -7583,6 +7583,8 @@ async function main() {
       else if (a === '--with-prs') o.withPrs = true;
       else if (a === '--state' && argv[i + 1] != null) o.state = String(argv[++i]);
       else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
+      // the worktree whose .oxe/config.json has the "alm" block (default: inherited as `quick` does)
+      else if (a === '--alm-dir' && argv[i + 1]) o.almDir = path.resolve(argv[++i]);
       else if (a === '--by' && sub === 'supersede' && argv[i + 1]) o.newKeys = String(argv[++i]);
       else if (a === '--close-to' && sub === 'supersede' && argv[i + 1]) o.closeTo = String(argv[++i]);
       else if (a === '--no-close' && sub === 'supersede') o.noClose = true;
