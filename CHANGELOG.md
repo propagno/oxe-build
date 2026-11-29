@@ -56,7 +56,9 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
   - `alm intake` termina com a chave sozinha na última linha (`tail -1`), e o `--json` traz `key` no topo;
   - o lint do `alm intake`/`refine` diz como corrigir um "A confirmar" sem pergunta (escrever a pergunta em "## Perguntas em aberto" ou tirar a marca), e o esqueleto de task traz uma linha `_Exemplo: …_` por seção obrigatória, que o lint ignora;
   - `quick promote --body-file` acrescenta texto sob o corpo gerado do PR;
-  - `quick promote --partial` (ou `--refs`, `--keep-open`) abre o PR com "Parte de <KEY>" em vez de "Fecha <KEY>": numa entrega parcial, o merge não fecha o card.
+  - `quick promote --partial` (ou `--refs`, `--keep-open`) abre o PR com "Parte de <KEY>" em vez de "Fecha <KEY>": numa entrega parcial, o merge não fecha o card;
+  - `quick done --ci <run-id|#PR|url>` aceita o CI do GitHub Actions como verificação, para quem não pode rodar testes localmente: só fecha com todos os jobs/checks verdes no mesmo SHA do HEAD da branch, e recusa com o motivo (job vermelho, ainda rodando, HEAD diferente); o comentário do card diz "verificado pelo CI: <url> em <sha>"; com `--verify` valem as duas evidências;
+  - vários cards numa branch (stack): `quick open <KEY> "<objetivo>"`, ou `quick <KEY>` com outro card aberto na mesma branch, põe o card no stack e o torna ativo; `quick switch <KEY>` troca o ativo e `quick list --stack` mostra o stack; `quick commit` vai para o card citado no assunto (sem chave, o ativo) e recusa dois cards abertos no mesmo assunto ou um card fora do stack; `quick done <KEY>` fecha um card só; `quick promote` escreve uma linha "Fecha <KEY>" por card, com os commits agrupados por card, e `--partial <KEY>[,<KEY>]` deixa só esses como "Parte de".
 - **Docs:**
   - o QUICKSTART segue a trilha principal (sem o legado `/oxe-scan`, com `/oxe-ship`);
   - o README lista o profile `lean`;
