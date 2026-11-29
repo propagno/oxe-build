@@ -42,6 +42,7 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
 - **`attention notify`:** o texto que vem do projeto não executa mais comando pelo `{summary}`. A linha de comando recebe só letras, dígitos e pontuação simples, e o texto inteiro fica em `OXE_ATTENTION_SUMMARY`.
 - **Pedidos do OxeSpace:**
   - `quick commit` grava um merge em andamento mesmo sem mudança de arquivo;
+  - `quick commit` recusa um assunto que cita outro card que não o do quick aberto (os trailers sairiam com o card errado); `--other-card` permite a menção proposital;
   - todo subcomando `alm` herda o bloco `alm` da worktree principal, como o `quick`, e aceita `--alm-dir`;
   - `alm intake --type bug` avisa quando o projeto não tem tipo Bug e o card vira Task;
   - `alm comment` converte Markdown em ADF (negrito, código, listas, blocos ```);
