@@ -748,6 +748,19 @@ function createStatusDoctorHandlers(deps) {
 
   function runDoctor(target, options = {}) {
       // OXB-230-23: .oxe/<asset> → .oxe/core/<asset>; dry-run unless --apply, idempotent, never touches the project state.
+      if (options.migrateLayout && options.migrateLayoutTo === 'package') {
+        // 1.23.1: copies identical to the package go; customizations stay and keep winning
+        const out = require('../oxe-layout.cjs').migrateToPackage(target, { apply: options.applyMigration === true });
+        process.exitCode = out.ok ? 0 : 1;
+        if (options.json) { console.log(JSON.stringify(out, null, 2)); return; }
+        printSection('OXE ▸ doctor --migrate-layout --to package');
+        for (const e of out.errors) console.log(`  ${red}✗${reset} ${e}`);
+        console.log(`  ${out.apply ? 'removidas' : 'a remover'}: ${out.removed.length} cópia(s) idênticas ao pacote (~${Math.round(out.bytes / 1024)} KB)`);
+        if (out.kept.length) console.log(`  mantidas (diferem do pacote ou ele não tem): ${out.kept.slice(0, 8).join(', ')}${out.kept.length > 8 ? `, +${out.kept.length - 8}` : ''}`);
+        if (out.config_update) console.log(`  ${out.apply ? 'gravado' : 'pendente'}: install.repo_layout = "package" em .oxe/config.json`);
+        if (out.ok && !out.apply) console.log('  aplicar: oxe-cc doctor --migrate-layout --to package --apply');
+        return;
+      }
       if (options.migrateLayout) {
         const out = require('../oxe-layout.cjs').migrateLayout(target, { apply: options.applyMigration === true });
         process.exitCode = out.ok ? 0 : 1;

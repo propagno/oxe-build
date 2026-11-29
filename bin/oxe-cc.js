@@ -191,7 +191,7 @@ function buildInstallSummary(opts, fullLayout) {
     if (opts.agents) bullets.push(`${prefix}Repositório: AGENTS.md na raiz`);
     if (opts.vscode) bullets.push(`${prefix}Repositório: .vscode/settings.json (chat.promptFiles)`);
   } else {
-    bullets.push(`${prefix}Repositório: .oxe/workflows/ e .oxe/templates/ (layout mínimo, sem oxe/ na raiz)`);
+    bullets.push(opts.repoLayout === 'package' ? `${prefix}Repositório: só o estado em .oxe/ — workflows e templates lidos do pacote oxe-cc (layout package)` : `${prefix}Repositório: .oxe/workflows/ e .oxe/templates/ (layout mínimo, sem oxe/ na raiz)`);
   }
 
   if (!opts.noInitOxe) {
@@ -449,8 +449,9 @@ function parseInstallArgs(argv) {
       out.explicitScope = true;
     } else if (a === '--layout' && argv[i + 1]) {
       // OXB-230-23: --layout nested|classic|core (core = assets estáticos em .oxe/core/)
+      // 1.23.1: --layout package = nenhuma cópia; workflows, templates, personas, agentes e schemas vêm do pacote
       const layout = String(argv[++i]);
-      if (!['nested', 'classic', 'core'].includes(layout)) out.unknownFlag = `--layout ${layout}`;
+      if (!['nested', 'classic', 'core', 'package'].includes(layout)) out.unknownFlag = `--layout ${layout}`;
       out.repoLayout = layout;
       out.installAssetsGlobal = layout === 'classic';
       out.explicitScope = true;
@@ -498,6 +499,8 @@ function parseInstallArgs(argv) {
     else if (a === '--ci-parity') out.ciParity = true;
     else if (a === '--migrate-config') out.migrateConfig = true;
     else if (a === '--migrate-layout') out.migrateLayout = true;
+    // 1.23.1: --migrate-layout --to package (leave the static assets to the installed package)
+    else if (a === '--to' && argv[i + 1]) out.migrateLayoutTo = String(argv[++i]);
     else if (a === '--apply') out.applyMigration = true;
     else if (a === '--write-manifest') out.writeManifest = true;
     else if (!a.startsWith('-')) out.restPositional.push(a);
@@ -2010,7 +2013,7 @@ function runInstall(opts) {
     );
   } else {
     console.log(
-      `  ${c ? dim : ''}Layout repo:${c ? reset : ''} ${c ? yellow : ''}só .oxe/${c ? reset : ''} ${c ? dim : ''}(${c ? cyan : ''}${opts.repoLayout === 'core' ? '.oxe/core/workflows' : '.oxe/workflows'}${c ? dim : ''})${c ? reset : ''}`
+      `  ${c ? dim : ''}Layout repo:${c ? reset : ''} ${c ? yellow : ''}só .oxe/${c ? reset : ''} ${c ? dim : ''}(${c ? cyan : ''}${opts.repoLayout === 'core' ? '.oxe/core/workflows' : opts.repoLayout === 'package' ? 'workflows do pacote, sem cópia no projeto' : '.oxe/workflows'}${c ? dim : ''})${c ? reset : ''}`
     );
   }
   const ideAny = anyIdeIntegration(opts);
@@ -2041,7 +2044,10 @@ function runInstall(opts) {
   } else {
     // OXB-230-23: no layout core os assets estáticos vão para .oxe/core/ (a raiz .oxe/ fica só com o estado)
     const nested = opts.repoLayout === 'core' ? path.join(target, '.oxe', 'core') : path.join(target, '.oxe');
-    copyDir(path.join(PKG_ROOT, 'oxe', 'workflows'), path.join(nested, 'workflows'), copyOpts, true);
+    // 1.23.1: no layout package nada é copiado — o agente lê os workflows do pacote (`oxe-cc workflow path`), da mesma
+    // versão da CLI; o projeto guarda só o estado. As sobreposições (customize) materializam só o workflow que mudam.
+    const packageLayout = opts.repoLayout === 'package';
+    if (!packageLayout) copyDir(path.join(PKG_ROOT, 'oxe', 'workflows'), path.join(nested, 'workflows'), copyOpts, true);
     // OXB-146: reapply the team/personal overlays on the new workflows; an overlay whose point vanished asks a decision.
     if (!opts.dryRun) {
       try {
@@ -2049,19 +2055,19 @@ function runInstall(opts) {
         if (cust.reapplied || cust.decisions.length) console.log(`  ${useAnsiColors() ? dim : ''}Sobreposições:${useAnsiColors() ? reset : ''} ${cust.reapplied} reaplicada(s), ${cust.decisions.length} precisam de decisão${cust.decisions.length ? ` — ${cust.decisions.map((d) => `${d.workflow} ${d.point}`).join(', ')} (oxe-cc customize list)` : ''}`);
       } catch { /* sobreposição nunca derruba o install */ }
     }
-    copyDir(path.join(PKG_ROOT, 'oxe', 'templates'), path.join(nested, 'templates'), copyOpts, true);
+    if (!packageLayout) copyDir(path.join(PKG_ROOT, 'oxe', 'templates'), path.join(nested, 'templates'), copyOpts, true);
     // Personas: copiar para .oxe/personas/ (não sobrescreve personalizações do projeto)
     const personasSrc = path.join(PKG_ROOT, 'oxe', 'personas');
-    if (fs.existsSync(personasSrc)) {
+    if (!packageLayout && fs.existsSync(personasSrc)) {
       copyDir(personasSrc, path.join(nested, 'personas'), copyOpts, false);
     }
     const agentsSrc = path.join(PKG_ROOT, 'oxe', 'agents');
-    if (fs.existsSync(agentsSrc)) {
+    if (!packageLayout && fs.existsSync(agentsSrc)) {
       copyDir(agentsSrc, path.join(nested, 'agents'), copyOpts, false);
     }
     // Schemas: copiar para .oxe/schemas/ (ex.: plan-agents.schema.json para validação local)
     const schemasSrc = path.join(PKG_ROOT, 'oxe', 'schemas');
-    if (fs.existsSync(schemasSrc)) {
+    if (!packageLayout && fs.existsSync(schemasSrc)) {
       copyDir(schemasSrc, path.join(nested, 'schemas'), copyOpts, false);
     }
   }
@@ -2227,12 +2233,12 @@ function runInstall(opts) {
   else ensureGitignoreIgnoresOxeDir(target, { dryRun: opts.dryRun });
 
   // OXB-230-23: o layout escolhido fica no config para os próximos install/update
-  if (!opts.dryRun && !fullLayout && opts.repoLayout === 'core' && fs.existsSync(path.join(target, '.oxe', 'config.json'))) {
-    try { oxeLayout.writeCoreLayoutConfig(target); } catch { /* config inválido: o doctor acusa */ }
+  if (!opts.dryRun && !fullLayout && (opts.repoLayout === 'core' || opts.repoLayout === 'package') && fs.existsSync(path.join(target, '.oxe', 'config.json'))) {
+    try { oxeLayout.writeLayoutConfig(target, opts.repoLayout); } catch { /* config inválido: o doctor acusa */ }
   }
 
   if (!opts.dryRun) {
-    writeRuntimeSemanticsManifest(opts, { layout: fullLayout ? 'classic' : opts.repoLayout === 'core' ? 'core' : 'nested' });
+    writeRuntimeSemanticsManifest(opts, { layout: fullLayout ? 'classic' : opts.repoLayout === 'core' ? 'core' : opts.repoLayout === 'package' ? 'package' : 'nested' });
   }
 
   if (!opts.dryRun && (opts.cursor || opts.copilot || opts.copilotCli || opts.allAgents || anyGranularAgent(opts))) {
@@ -7826,12 +7832,16 @@ async function main() {
       let lean = false;
       try { lean = oxeHealth.isLeanCeremony(process.cwd(), null); } catch { lean = false; }
       if (lean) {
-        const projectWf = oxeWorkflows.resolveWorkflowsDir(process.cwd());
+        // package layout: resolveWorkflowsDir is the package; a local overlay in .oxe/workflows/ still comes first
+        const projectWf = oxeLayout.isPackageLayout(process.cwd()) ? path.join(process.cwd(), '.oxe', 'workflows') : oxeWorkflows.resolveWorkflowsDir(process.cwd());
         const candidates = [...(projectWf ? [path.join(projectWf, 'lean', `${slug}.md`)] : []), path.join(wfDir, 'lean', `${slug}.md`)];
         const leanFile = candidates.find((f) => fs.existsSync(f));
         if (leanFile) { console.log(leanFile); return; }
       }
     }
+    // package layout: a materialized overlay (or a hand edit) of this workflow in .oxe/workflows/ comes first
+    const localWf = path.join(process.cwd(), '.oxe', 'workflows', `${slug}.md`);
+    if (!argv.includes('--package') && oxeLayout.isPackageLayout(process.cwd()) && fs.existsSync(localWf)) { console.log(localWf); return; }
     console.log(file);
     return;
   }

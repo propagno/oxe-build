@@ -151,7 +151,7 @@ const INSTALL_PROFILES = ['recommended', 'cursor', 'copilot', 'core', 'cli', 'al
 
 /** Layout do repositório: `nested` = só `.oxe/`; `classic` = `oxe/` na raiz + `.oxe/`. */
 /** OXB-230-23: `core` = assets estáticos do install em `.oxe/core/` (raiz `.oxe/` só com o estado do projeto). */
-const INSTALL_REPO_LAYOUTS = ['nested', 'classic', 'core'];
+const INSTALL_REPO_LAYOUTS = ['nested', 'classic', 'core', 'package'];
 
 /** @type {string[]} */
 const INSTALL_OBJECT_KEYS = ['profile', 'repo_layout', 'ide_scope', 'vscode', 'include_commands_dir', 'include_agents_md'];
