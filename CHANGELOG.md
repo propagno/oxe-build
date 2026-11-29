@@ -32,7 +32,10 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
   - **Personalizações:** sobreposições em `.oxe/custom/` são materializadas por cima do workflow do pacote. Uma edição à mão local continua valendo, arquivo a arquivo.
   - **Migração:** `oxe-cc doctor --migrate-layout --to package [--apply]` remove só as cópias iguais ao pacote ou geradas (hash em `.oxe-applied.json`, mesmo de uma versão anterior), mantém as edições à mão e reaplica as sobreposições.
   - **Resultado:** na cópia do projeto do bench, junto com o `gc`, o `.oxe/` foi de 4,6 MB e 1.741 arquivos para cerca de 2,3 MB e 151.
-  - **Padrão:** continua `nested`.
+  - **Padrão para projeto novo:** é `package` quando o `oxe-cc` está acessível (no PATH ou no `node_modules` do projeto). Sem ele, a instalação faz a cópia (`nested`) e diz como migrar depois.
+  - **Projeto existente:** não muda sozinho; o install sugere `doctor --migrate-layout --to package`.
+  - **Escolha explícita:** o `--local` ou um `repo_layout` no config do projeto continuam valendo; o `nested` que o template antigo gravava no `~/.oxe/config.json` não conta como escolha.
+  - **Menu interativo:** ganhou a opção 3, "do pacote".
 - **Verify e ship lean:** sob `profile: "lean"`, o `/oxe-verify` lê `lean/verify.md` (2,9 KB, antes 30 KB) e o `/oxe-ship` lê `lean/ship.md` (3,8 KB, antes 13 KB). Flags e caminhos raros continuam no workflow completo (`oxe-cc workflow path <slug> --full`).
 - **Arquivos-deus quebrados, sem mudança de comportamento:** `oxe-operational.cjs` foi de 13.742 para 8.821 linhas (−36%), com o ciclo de programa e fase, os checkpoints, o ciclo de tarefa e o `runtime execute` movidos para `bin/lib/operational/`. `oxe-cc.js` foi de 9.108 para 5.504 linhas (−40%), com os comandos `plan`/`verify`, `ship`/`grill`/`report`/`decision`, `alm`/`docs`/`trace` e `runtime` movidos para `bin/lib/commands/`. As mesmas 229 exportações; cada função movida foi conferida contra o texto original.
 

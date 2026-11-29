@@ -102,7 +102,7 @@ describe('A23 — Layout enxuto .oxe/core/, resolução retroativa e doctor --mi
   it('OXB-230-23: oxe-cc doctor --migrate-layout ensaia sem mexer, --apply move para .oxe/core/ e a segunda execução não tem nada a mover', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxe-a23-migrate-'));
     try {
-      run(['install', '--dir', tmp, '--ide-local', '--force']);
+      run(['install', '--dir', tmp, '--ide-local', '--local', '--force']); // 1.23.1: --local = nested (the default may be the package layout)
       const oxe = path.join(tmp, '.oxe');
       assert.ok(fs.existsSync(path.join(oxe, 'workflows', 'plan.md')), 'pré-condição: install nested com .oxe/workflows');
       fs.writeFileSync(path.join(oxe, 'STATE.md'), '# estado do projeto\n', 'utf8');

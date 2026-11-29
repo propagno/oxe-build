@@ -462,7 +462,7 @@ Flags relevantes:
 | `--ide-global` | instala integrações no HOME do usuário |
 | `--local` | layout mínimo em `.oxe/` |
 | `--layout core` | assets estáticos (workflows, templates, personas, schemas…) em `.oxe/core/`, raiz `.oxe/` com até 5 entradas; projeto existente: `oxe-cc doctor --migrate-layout --apply` |
-| `--layout package` | nenhuma cópia do framework: workflows, templates, personas, agentes e schemas vêm do pacote `oxe-cc` instalado (sempre a mesma versão da CLI) e o projeto guarda só o estado (~1 MB a menos por projeto e por worktree); personalizações em `.oxe/custom/` são materializadas por cima; projeto existente: `oxe-cc doctor --migrate-layout --to package --apply` |
+| `--layout package` | nenhuma cópia do framework: workflows, templates, personas, agentes e schemas vêm do pacote `oxe-cc` instalado (sempre a mesma versão da CLI) e o projeto guarda só o estado (~1 MB a menos por projeto e por worktree); personalizações em `.oxe/custom/` são materializadas por cima; **padrão para projeto novo quando o `oxe-cc` está no PATH ou no `node_modules`** (sem ele, a cópia `nested`); projeto existente: `oxe-cc doctor --migrate-layout --to package --apply` |
 | `--global` | layout clássico com `oxe/` canônico na raiz |
 | `--oxe-only` | instala o núcleo sem integrações de IDE |
 | `--dry-run` | mostra as alterações sem gravar |

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 const health = require('./oxe-project-health.cjs');
 
 /**
@@ -31,7 +32,13 @@ function resolveInstallOptionsFromConfig(projectRoot, optsIn) {
   const profileSet = new Set(health.INSTALL_PROFILES);
   const layoutSet = new Set(health.INSTALL_REPO_LAYOUTS);
 
-  if (!opts.explicitScope && !opts.oxeOnly && typeof inst.repo_layout === 'string' && layoutSet.has(inst.repo_layout)) {
+  // 1.23.1: "nested" was the template's default value, written into every config (the user-level ~/.oxe/config.json
+  // too). Coming only from the user/system layer, it is not a choice for this project: a new project may get the
+  // package layout. In the project's own config it still counts.
+  let projectLayout = null;
+  try { projectLayout = ((JSON.parse(fs.readFileSync(path.join(projectRoot, '.oxe', 'config.json'), 'utf8')) || {}).install || {}).repo_layout || null; } catch { projectLayout = null; }
+  const inheritedNested = inst.repo_layout === 'nested' && projectLayout !== 'nested';
+  if (!opts.explicitScope && !opts.oxeOnly && typeof inst.repo_layout === 'string' && layoutSet.has(inst.repo_layout) && !inheritedNested) {
     opts.installAssetsGlobal = inst.repo_layout === 'classic';
     // OXB-230-23: `core` é o nested com os assets estáticos em .oxe/core/
     if ((inst.repo_layout === 'core' || inst.repo_layout === 'package') && !opts.repoLayout) opts.repoLayout = inst.repo_layout;

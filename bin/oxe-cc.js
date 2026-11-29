@@ -688,6 +688,21 @@ function installCopilotCliHome(opts) {
 }
 
 /** Pasta .claude (comandos) global ou no projeto. */
+/**
+ * 1.23.1: can the agent run `oxe-cc` in this project without downloading it? (the package layout reads every workflow
+ * through `oxe-cc workflow path`). True with oxe-cc in the project's node_modules or an `oxe-cc` executable on PATH.
+ */
+function oxeCliReachable(target) {
+  if (fs.existsSync(path.join(target, 'node_modules', 'oxe-cc', 'package.json'))) return true;
+  const names = process.platform === 'win32' ? ['oxe-cc.cmd', 'oxe-cc.exe', 'oxe-cc.ps1', 'oxe-cc'] : ['oxe-cc'];
+  for (const dir of String(process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean)) {
+    // a transient npx cache is not an installation
+    if (/[\\/]_npx[\\/]/.test(dir)) continue;
+    if (names.some((n) => fs.existsSync(path.join(dir, n)))) return true;
+  }
+  return false;
+}
+
 function installClaudeBase(opts) {
   const target = path.resolve(opts.dir);
   if (opts.ideLocal && (opts.copilotCli || opts.allAgents)) {
@@ -1128,6 +1143,9 @@ async function promptInstallScope(opts) {
   if (!hasIde) return;
   const rl = readlinePromises.createInterface({ input: process.stdin, output: process.stdout });
   const c = useAnsiColors();
+  // 1.23.1: the package layout is the recommended answer when the agent can reach oxe-cc without downloading it
+  const packageOk = oxeCliReachable(path.resolve(opts.dir || process.cwd()));
+  const defaultChoice = packageOk ? '3' : '1';
   try {
     const ideHint = opts.ideLocal
       ? `${c ? dim : ''}Integrações IDE ficam em pastas dentro deste repo (${c ? cyan : ''}.cursor${c ? dim : ''}, ${c ? cyan : ''}.github${c ? dim : ''}, …).${c ? reset : ''}`
@@ -1137,10 +1155,14 @@ async function promptInstallScope(opts) {
 
   ${c ? cyan : ''}1${c ? reset : ''}) ${c ? dim : ''}Clássico${c ? reset : ''} — ${c ? dim : ''}pasta ${c ? cyan : ''}oxe/${c ? dim : ''} na raiz + ${c ? cyan : ''}.oxe/${c ? dim : ''} (e, se aplicável, ${c ? cyan : ''}commands/oxe${c ? dim : ''}, ${c ? cyan : ''}AGENTS.md${c ? dim : ''})${c ? reset : ''}
   ${c ? cyan : ''}2${c ? reset : ''}) ${c ? dim : ''}Só ${c ? cyan : ''}.oxe/${c ? reset : ''} ${c ? dim : ''}— workflows em ${c ? cyan : ''}.oxe/workflows/${c ? dim : ''}; sem ${c ? cyan : ''}oxe/${c ? dim : ''} na raiz${c ? reset : ''}
+  ${c ? cyan : ''}3${c ? reset : ''}) ${c ? dim : ''}Do pacote${c ? reset : ''} — ${c ? dim : ''}sem cópia: o agente lê workflows e templates do oxe-cc instalado (mesma versão da CLI); ${c ? cyan : ''}.oxe/${c ? dim : ''} guarda só o estado${packageOk ? ' (recomendado)' : ' — pede o oxe-cc no PATH ou no node_modules'}${c ? reset : ''}
 `);
-    const answer = await rl.question(`  ${c ? dim : ''}Escolha${c ? reset : ''} ${c ? dim : ''}[1]${c ? reset : ''}: `);
-    const choice = (answer || '1').trim();
-    opts.installAssetsGlobal = choice !== '2';
+    const answer = await rl.question(`  ${c ? dim : ''}Escolha${c ? reset : ''} ${c ? dim : ''}[${defaultChoice}]${c ? reset : ''}: `);
+    const choice = (answer || defaultChoice).trim();
+    // 1.23.1: option 3 = the package layout (an explicit choice: the install does not pick a layout again)
+    opts.installAssetsGlobal = choice === '1';
+    if (choice === '3') opts.repoLayout = 'package';
+    opts.explicitLayoutChoice = true;
   } finally {
     rl.close();
   }
@@ -1241,7 +1263,7 @@ async function resolveInteractiveInstall(opts) {
       opts.installAssetsGlobal = false;
       const c = useAnsiColors();
       console.log(
-        `\n  ${c ? yellow : ''}Terminal não interativo${c ? reset : ''} — layout do repo: só ${c ? cyan : ''}.oxe/${c ? reset : ''} (opção 2). Use ${c ? cyan : ''}--global${c ? reset : ''} para também criar ${c ? cyan : ''}oxe/${c ? reset : ''} na raiz.\n`
+        `\n  ${c ? yellow : ''}Terminal não interativo${c ? reset : ''} — layout do repo: framework do pacote quando o oxe-cc está no PATH ou no node_modules, senão só ${c ? cyan : ''}.oxe/${c ? reset : ''} (opção 2). Use ${c ? cyan : ''}--global${c ? reset : ''} para também criar ${c ? cyan : ''}oxe/${c ? reset : ''} na raiz.\n`
       );
     }
   }
@@ -2007,6 +2029,15 @@ function runInstall(opts) {
   const idePathRewrite = !fullLayout;
   // OXB-230-23: um projeto que já migrou para .oxe/core/ continua nele ao reinstalar sem --layout
   if (!fullLayout && !opts.repoLayout && fs.existsSync(path.join(target, '.oxe', 'core'))) opts.repoLayout = 'core';
+  // 1.23.1: a NEW project without an explicit layout reads the framework from the package when the oxe-cc CLI is
+  // reachable (project node_modules or PATH) — no copy that ages until `update`; without it, the copy (nested) and a
+  // note. A project that already has copies keeps its layout and gets the migration hint.
+  const hasCopies = ['.oxe/workflows', '.oxe/core/workflows', 'oxe/workflows'].some((d) => fs.existsSync(path.join(target, ...d.split('/'))));
+  if (!fullLayout && !opts.repoLayout && !opts.explicitScope && !opts.explicitLayoutChoice && !opts.oxeOnly) {
+    if (!hasCopies && oxeCliReachable(target)) opts.repoLayout = 'package';
+    else if (!hasCopies) opts.layoutNote = 'oxe-cc não está no PATH nem no node_modules do projeto: o framework foi copiado para .oxe/ (layout nested). Instale o oxe-cc (npm i -g oxe-cc, ou como devDependency) e rode oxe-cc doctor --migrate-layout --to package --apply para ler do pacote.';
+    else if (!oxeLayout.isPackageLayout(target)) opts.layoutNote = 'este projeto tem uma cópia do framework, que envelhece até o próximo update: oxe-cc doctor --migrate-layout --to package mostra o que sairia (só cópias iguais ao pacote ou geradas).';
+  }
 
   console.log(`  ${c ? green : ''}Destino:${c ? reset : ''} ${c ? cyan : ''}${target}${c ? reset : ''}`);
   if (opts.dryRun) console.log(`  ${c ? yellow : ''}(dry-run)${c ? reset : ''}`);
@@ -2366,6 +2397,7 @@ function runInstall(opts) {
       );
     }
   }
+  if (opts.layoutNote) console.log(`  ${c ? yellow : ''}!${c ? reset : ''} ${opts.layoutNote}`);
   console.log(`  ${c ? green : ''}✓${c ? reset : ''} Instalação concluída com sucesso.\n`);
 }
 

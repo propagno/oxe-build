@@ -179,7 +179,7 @@ describe('oxe-cc CLI', () => {
 
   test('--copilot-cli creates ~/.claude/commands and .oxe/workflows in project', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oxe-cc-test-'));
-    const { status, fakeHome } = run(['--copilot-cli', '--no-init-oxe', '--no-global-cli', '-l', dir]);
+    const { status, fakeHome } = run(['--copilot-cli', '--no-init-oxe', '--no-global-cli', '--local', '-l', dir]); // 1.23.1: --local = the nested copy (the default may be the package layout)
     assert.strictEqual(status, 0);
     assert.ok(fs.existsSync(path.join(fakeHome, '.claude', 'commands', 'oxe-scan.md')));
     assert.ok(fs.existsSync(path.join(fakeHome, '.claude', 'commands', 'oxe.md')));
