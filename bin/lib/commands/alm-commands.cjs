@@ -140,6 +140,8 @@ function createAlmCommandRegistry(deps = {}) {
           console.log(`  ensaio: nada gravado — rode de novo com --apply para criar o card${out.lint && !out.lint.ok ? ' (depois de corrigir o lint acima)' : ''}`);
         } else {
           console.log(out.reused ? `  ${dim}= ${out.ref} já existe: ${out.key}${reset}` : `  ${green}✓${reset} ${out.ref} → ${out.key} (${out.status || 'criado'})${o.summary ? ` "${vb(o.summary)}"` : ''}${out.confirmed ? '' : ` ${yellow}(releitura não confirmou)${reset}`}${out.type_note ? `\n  ${yellow}!${reset} ${out.type_note}` : ''}`);
+          // oxespace 29/11 (item 12): the last stdout line is the key alone, so a script can `tail -1`
+          if (out.key) console.log(out.key);
         }
       } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }
       return;

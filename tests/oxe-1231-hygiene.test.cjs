@@ -111,3 +111,29 @@ describe('item 11 — --plain mantém fiel o texto do usuário', () => {
     assert.ok(!MARKER_RE.test(r.stdout), "no marker in the output");
   });
 });
+
+describe('item 12 — alm intake termina com a chave sozinha', () => {
+  const FAKE = { JIRA_SITE: 'https://example.invalid', JIRA_EMAIL: 'a@b.c', JIRA_API_TOKEN: 'fake', OXE_ALM_WRITER: 'w' };
+  const seeded = () => {
+    const dir = almProject();
+    // the ledger already knows the ref: intake reuses the card without any network call
+    alm.addLink(path.join(dir, '.oxe', 'program'), { ref: 'HML-9', key: 'OXE-565', kind: 'task', provider: 'jira', intake: true });
+    return dir;
+  };
+
+  it('a última linha do stdout é a chave, para tail -1', () => {
+    const r = runCli(['alm', 'intake', '--type', 'task', '--summary', 'Card já criado', '--ref', 'HML-9', '--apply', '--dir', seeded()], FAKE);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const lines = r.stdout.trimEnd().split(/\r?\n/);
+    assert.equal(lines[lines.length - 1], 'OXE-565');
+    assert.match(r.stdout, /HML-9 já existe: OXE-565/);
+  });
+
+  it('--json traz a chave no topo', () => {
+    const r = runCli(['alm', 'intake', '--type', 'task', '--summary', 'Card já criado', '--ref', 'HML-9', '--apply', '--json', '--dir', seeded()], FAKE);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.key, 'OXE-565');
+    assert.equal(out.reused, true);
+  });
+});
