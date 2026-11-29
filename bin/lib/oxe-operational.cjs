@@ -2888,6 +2888,7 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
       dryRun: Boolean(options.dryRun),
       force: Boolean(options.force),
       title: options.title || null,
+      bodyExtra: options.bodyFile ? fs.readFileSync(options.bodyFile, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim() : (options.bodyExtra || null),
       spawn: options.spawn,
     });
     // work_item_id = the quick id: ship status / detectMergedPrs follow its CI and merge like a promoted task's

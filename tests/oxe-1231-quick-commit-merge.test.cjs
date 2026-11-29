@@ -83,3 +83,20 @@ describe('quick commit — merge em andamento', () => {
     assert.throws(() => quick.commit(dir, { message: 'vazio', all: true }), /nada para commitar/);
   });
 });
+
+// oxespace-00, 29/11 (lane L): every lane appended evidence with `gh pr edit --body-file` after the promote.
+describe('quick promote — --body-file e --title no ensaio', () => {
+  it('o texto extra vai depois das seções geradas, que ficam inteiras; o ensaio mostra o --title', () => {
+    const dir = repo();
+    git(dir, 'switch', '-q', '-c', 'feat');
+    quick.start(dir, { key: 'OXE-503', objective: 'anexar a evidência ao PR do quick' });
+    fs.writeFileSync(path.join(dir, 'x.txt'), 'x\n');
+    quick.commit(dir, { message: 'fix: primeiro commit (OXE-503)', all: true });
+    const out = quick.promote(dir, { dryRun: true, openPr: true, base: 'main', title: 'Título manual (OXE-503)', bodyExtra: '## Evidência\n\n- run 123 verde', fetch: false });
+    assert.equal(out.title, 'Título manual (OXE-503)');
+    const i = (s) => out.body.indexOf(s);
+    assert.ok(i('Fecha OXE-503') === 0 && i('## Objetivo') > 0 && i('## Rastreabilidade OXE') > 0 && i('## Commits') > 0, out.body);
+    assert.ok(i('## Evidência') > i('## Commits'), 'texto extra depois das seções geradas');
+    assert.ok(out.body.endsWith('- run 123 verde'));
+  });
+});

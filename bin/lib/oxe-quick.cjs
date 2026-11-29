@@ -537,6 +537,8 @@ function promote(root, input = {}) {
     ...(rec.key ? [`- \`OXE-Card: ${rec.key}\``] : []),
     ...(rec.verify ? [`- Verificação: \`${rec.verify.command}\` → ${rec.verify.ok ? 'passou' : `falhou (exit ${rec.verify.exit})`}`] : []),
     ...(commits.length ? ['', '## Commits', '', ...commits.map((c) => `- \`${String(c.sha).slice(0, 9)}\` ${c.subject}`)] : []),
+    // oxespace 29/11: `--body-file` (evidence, run ids, merge notes) goes under the generated part, which stays whole
+    ...(input.bodyExtra && String(input.bodyExtra).trim() ? ['', String(input.bodyExtra).trim()] : []),
   ];
   const body = bodyLines.join('\n');
   if (input.dryRun || !input.openPr) {
