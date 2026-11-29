@@ -52,4 +52,16 @@ describe('OXB-145: attention', () => {
     assert.equal(att.read(d)[0].resolved_by, 'ops');
     assert.match(fs.readFileSync(path.join(d, '.oxe', 'OXE-EVENTS.ndjson'), 'utf8'), /AttentionResolved/);
   });
+
+  it('1.23.1: text from the project cannot run a command through {summary}; the full text stays in the environment', () => {
+    const d = dir();
+    const e = { type: 'WorkItemBlocked', work_item_id: 'T9', payload: { reason: 'paused_environment', detail: 'x" & echo pwned > pwned.txt & echo "; touch pwned2.txt | echo' } };
+    const cfg = { attention: { notify: `node -e "require('fs').writeFileSync('seen.txt', process.argv[1] + '|' + process.env.OXE_ATTENTION_SUMMARY)" "{summary}"` } };
+    att.raise(d, att.fromEvent(e), cfg);
+    assert.ok(!fs.existsSync(path.join(d, 'pwned.txt')) && !fs.existsSync(path.join(d, 'pwned2.txt')));
+    const seen = fs.readFileSync(path.join(d, 'seen.txt'), 'utf8');
+    const [arg, envText] = seen.split('|');
+    assert.ok(!/[&;|<>"]/.test(arg), arg);
+    assert.match(envText, /echo pwned > pwned.txt/);
+  });
 });
