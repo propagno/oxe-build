@@ -25,6 +25,16 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
 - **Estado do run enxuto:** a saída de cada check fica como cauda (1 KB se passou, 16 KB se falhou), porque a saída inteira está na evidência. O `verify-full.json` é gravado em uma linha, e só com a cauda dos checks que passaram.
 - **`gc` compacta fases fechadas sem perder evidência:** converte a evidência antiga para `evidence.ndjson` (só remove os arquivos depois de reler o novo), enxuga o JSON do run e remove o `verify-full.json`. Roda no `oxe-cc gc --apply` e na limpeza leve depois de cada `phase close`. Na cópia do `.oxe/` do bench: de 4,6 MB e 1.741 arquivos para 3,3 MB e 298.
 
+### Framework do pacote, variantes lean e estrutura
+
+- **Layout `package`:** o framework vem do pacote, e o projeto guarda só o estado. Com `install --layout package` (ou `install.repo_layout: "package"`) nada é copiado: workflows, templates, personas, agentes e schemas são lidos do pacote `oxe-cc` instalado, sempre da mesma versão da CLI.
+  - **Problema que resolve:** cada projeto, e cada worktree, carregava cerca de 1,1 MB de cópias. Depois de atualizar o pacote, elas continuavam com o texto antigo até alguém rodar `oxe-cc update`.
+  - **Personalizações:** sobreposições em `.oxe/custom/` são materializadas por cima do workflow do pacote. Uma edição à mão local continua valendo, arquivo a arquivo.
+  - **Migração:** `oxe-cc doctor --migrate-layout --to package [--apply]` remove só as cópias iguais ao pacote ou geradas (hash em `.oxe-applied.json`, mesmo de uma versão anterior), mantém as edições à mão e reaplica as sobreposições.
+  - **Resultado:** na cópia do projeto do bench, junto com o `gc`, o `.oxe/` foi de 4,6 MB e 1.741 arquivos para cerca de 2,3 MB e 151.
+  - **Padrão:** continua `nested`.
+- **Verify e ship lean:** sob `profile: "lean"`, o `/oxe-verify` lê `lean/verify.md` (2,9 KB, antes 30 KB) e o `/oxe-ship` lê `lean/ship.md` (3,8 KB, antes 13 KB). Flags e caminhos raros continuam no workflow completo (`oxe-cc workflow path <slug> --full`).
+
 ### Outras correções
 
 - **`plan build`:** `symbols` escritos como nomes simples no arquivo de papel (`["createApp"]`) eram descartados em silêncio. Agora um nome solto vai para o primeiro arquivo de produto da tarefa, e `arquivo#nome` define o arquivo.
@@ -39,12 +49,6 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
   - o QUICKSTART segue a trilha principal (sem o legado `/oxe-scan`, com `/oxe-ship`);
   - o README lista o profile `lean`;
   - a tabela "Versões publicadas" registra a 1.23.0 no npm.
-
-### Fica para a próxima minor
-
-- Ler o framework do pacote em vez de copiá-lo para cada projeto (cerca de 1,1 MB por projeto).
-- Variante lean do verify e do ship.
-- Quebrar `oxe-operational.cjs` e `oxe-cc.js`.
 
 ## [1.23.0] — 2026-11-28
 
