@@ -44,7 +44,9 @@ describe('program start: a phase whose plan exists points to the execute', () =>
   });
 
   it('the CLI says "oxe-cc runtime execute" for an existing phase plan, "/oxe-plan" without one', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'bin', 'oxe-cc.js'), 'utf8');
+    // the CLI and the commands extracted from it (bin/lib/commands/)
+    const commandsDir = path.join(__dirname, '..', 'bin', 'lib', 'commands');
+    const src = [path.join(__dirname, '..', 'bin', 'oxe-cc.js'), ...fs.readdirSync(commandsDir).map((f) => path.join(commandsDir, f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     assert.match(src, /status\.phase_plan && status\.phase_plan\.exists/);
     assert.match(src, /oxe-cc runtime execute \(o plano da fase/);
   });
