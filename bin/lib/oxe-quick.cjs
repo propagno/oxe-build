@@ -100,13 +100,98 @@ function exists(root, id) {
   return Boolean(m && fs.existsSync(path.join(m, `${id}.json`)));
 }
 
-/** The open quick of this project, or null. */
-function current(root) {
+/**
+ * 1.23.1 (oxespace 29/11, quick stack): one PR carries 4–7 cards, so a branch may hold several open quicks. The
+ * per-worktree pointer `current.json` keeps `id` (the active quick, read by every old caller) and gains `stack`, the
+ * ids of the open quicks of this worktree in opening order. An old pointer with only `id` is a stack of one.
+ */
+function readPointer(root) {
   try {
-    const { id } = JSON.parse(fs.readFileSync(currentFile(root), 'utf8'));
-    const rec = id ? read(root, id) : null;
-    return rec && rec.status === 'open' ? rec : null;
-  } catch { return null; }
+    const p = JSON.parse(fs.readFileSync(currentFile(root), 'utf8')) || {};
+    const ids = Array.isArray(p.stack) ? p.stack.filter((id) => ID_RE.test(String(id))) : [];
+    if (p.id && ID_RE.test(String(p.id)) && !ids.includes(p.id)) ids.push(p.id);
+    return { id: p.id && ID_RE.test(String(p.id)) ? p.id : null, stack: ids };
+  } catch { return { id: null, stack: [] }; }
+}
+
+function writePointer(root, id, stack) {
+  const ids = [...new Set((stack || []).filter(Boolean))];
+  if (!ids.length) { try { fs.unlinkSync(currentFile(root)); } catch { /* */ } return; }
+  const active = id && ids.includes(id) ? id : ids[ids.length - 1];
+  fs.mkdirSync(dirOf(root), { recursive: true });
+  // a stack of one is written in the old shape, so a single-quick worktree looks exactly as before
+  const body = ids.length > 1 ? { id: active, stack: ids } : { id: active };
+  fs.writeFileSync(currentFile(root), `${JSON.stringify(body, null, 2)}\n`);
+}
+
+/** The open quicks of this worktree's stack, in opening order (closed ones are skipped). */
+function stackOf(root) {
+  const { stack } = readPointer(root);
+  return stack.map((id) => read(root, id)).filter((r) => r && r.status === 'open');
+}
+
+/** Drops a quick from the stack; the active one becomes the last opened that is still open. */
+function dropFromStack(root, id) {
+  const p = readPointer(root);
+  const left = p.stack.filter((x) => x !== id).filter((x) => { const r = read(root, x); return r && r.status === 'open'; });
+  writePointer(root, p.id === id ? null : p.id, left);
+}
+
+/** The open quick of this project (the active one of the stack), or null. */
+function current(root) {
+  const p = readPointer(root);
+  const rec = p.id ? read(root, p.id) : null;
+  if (rec && rec.status === 'open') return rec;
+  // the active one was closed by another path: the last open quick of the stack
+  const open = stackOf(root);
+  return open.length ? open[open.length - 1] : null;
+}
+
+/** A quick of the stack by card key or quick id; null when not there. */
+function findInStack(root, ref) {
+  const r = String(ref || '').trim();
+  if (!r) return null;
+  const up = r.toUpperCase();
+  return stackOf(root).find((q) => q.id === r || (q.key && String(q.key).toUpperCase() === up)) || null;
+}
+
+const stackLabel = (stack) => stack.map((r) => `${r.key || '—'} (${r.id})`).join(', ');
+
+/** `quick switch <KEY|Q-id>`: makes a quick of the stack the active one. */
+function switchTo(root, ref) {
+  const stack = stackOf(root);
+  if (!stack.length) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
+  const rec = findInStack(root, ref);
+  if (!rec) throw new Error(`${ref} não está no stack desta worktree: ${stackLabel(stack)}`);
+  writePointer(root, rec.id, readPointer(root).stack);
+  return { ...rec, active: true, stack: stack.map((r) => ({ id: r.id, key: r.key, objective: r.objective, active: r.id === rec.id })) };
+}
+
+/** The card keys a commit subject names (CR-/US-/Q- ids are not cards). */
+function subjectKeys(message) {
+  const subject = String(message || '').split(/\r?\n/)[0];
+  return [...new Set((subject.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []).map((k) => k.toUpperCase()))].filter((k) => !/^(CR|US|Q)-/.test(k));
+}
+
+/**
+ * The quick a commit message belongs to: the stack quick whose card the subject names, else the active one. Refuses a
+ * subject naming two open cards, and a card that is not open here (the guard of oxespace 29/11, lane T, generalized).
+ * `lenient` (the commit-msg hook) never throws: an ambiguous or foreign subject falls back to the active quick.
+ */
+function routeMessage(root, message, opts = {}) {
+  const active = current(root);
+  if (!active) return null;
+  if (opts.otherCard) return active;
+  const keys = subjectKeys(message);
+  if (!keys.length) return active;
+  const stack = stackOf(root);
+  const hits = stack.filter((r) => r.key && keys.includes(String(r.key).toUpperCase()));
+  if (hits.length === 1) return hits[0];
+  if (opts.lenient) return active;
+  if (hits.length > 1) throw new Error(`a mensagem cita ${hits.map((r) => r.key).join(' e ')}, abertos neste stack: um commit por card (separe os arquivos de cada card em commits próprios)`);
+  if (stack.length > 1) throw new Error(`a mensagem cita ${keys.join(', ')}, que não está no stack desta branch: ${stackLabel(stack)}. Abra com oxe-cc quick open ${keys[0]} "<objetivo>", ou, se a menção é proposital, passe --other-card`);
+  if (active.key) throw new Error(`a mensagem cita ${keys.join(', ')}, mas o quick aberto é ${active.id} (${active.key}): o commit sairia com os trailers de ${active.key}. Feche o quick aberto (oxe-cc quick done) e abra o de ${keys[0]}, ou use uma worktree por card; se a menção é proposital, passe --other-card`);
+  return active;
 }
 
 const trailers = (rec) => [`OXE-Quick: ${rec.id}`, ...(rec.key ? [`OXE-Card: ${rec.key}`] : [])];
@@ -154,26 +239,41 @@ function currentBranchOf(root, spawn = spawnSync) {
 function start(root, input = {}) {
   const objective = String(input.objective || '').trim();
   const key = input.key ? String(input.key).toUpperCase() : null;
+  if (input.stack && !key) throw new Error('o stack separa os commits pela chave do card: oxe-cc quick open <KEY> "<objetivo>"');
   const open = current(root);
   if (open && (open.key === key || (!key && !objective)) && !input.replace) return { resumed: true, ...open, trailers: trailers(open) };
+  // 1.23.1: the same card further down the stack resumes it and makes it active
+  const inStack = open && key && !input.replace ? findInStack(root, key) : null;
+  if (inStack) {
+    if (!input.dryRun) writePointer(root, inStack.id, readPointer(root).stack);
+    return { resumed: true, ...inStack, trailers: trailers(inStack) };
+  }
   if (objective.length < 8) throw new Error('informe o objetivo do quick em uma frase: oxe-cc quick <KEY> "<objetivo>"');
-  if (open && !input.replace) throw new Error(`o quick ${open.id}${open.key ? ` (${open.key})` : ''} está aberto: feche com oxe-cc quick done, ou abra outro com --replace`);
+  const branch = currentBranchOf(root, input.spawn || spawnSync);
+  // 1.23.1 (quick stack): another card on the SAME branch joins the branch's stack (`quick open`, or `quick <KEY>` when
+  // both quicks name a card); another branch, or a quick with no card, keeps the old refusal
+  const sameBranch = Boolean(open && open.branch && branch && open.branch === branch);
+  const stacking = Boolean(open && !input.replace && sameBranch && key && open.key);
+  if (open && !input.replace && !stacking) throw new Error(`o quick ${open.id}${open.key ? ` (${open.key})` : ''} está aberto${open.branch && branch && !sameBranch ? ` na branch ${open.branch}` : ''}: feche com oxe-cc quick done, ou abra outro com --replace`);
   // a new quick on a card whose last quick was abandoned links back to it
   const prevAbandoned = key ? list(root).find((r) => r.key === key && r.status === 'abandoned') : null;
-  const branch = currentBranchOf(root, input.spawn || spawnSync);
   const worktree = path.basename(path.resolve(root));
   const rec = { schema: 1, id: newId(input.now), key, objective, by: input.by || null, worktree, branch, started_at: new Date().toISOString(), status: 'open', commits: [], verify: null, closed_at: null, ...(prevAbandoned ? { follows: prevAbandoned.id } : {}) };
+  // a stacked quick keeps the first one's QUICK.md and gets its own mini-spec next to its record
+  if (stacking) rec.quick_md = path.posix.join('.oxe', 'quick', `${rec.id}.md`);
   // --dry-run: validated, nothing written (no record, no QUICK.md, no current)
-  if (input.dryRun) return { resumed: false, dry_run: true, ...rec, trailers: trailers(rec), would_replace: open ? open.id : null };
+  if (input.dryRun) return { resumed: false, dry_run: true, ...rec, trailers: trailers(rec), would_replace: open && !stacking ? open.id : null, ...(stacking ? { would_stack: stackOf(root).map((r) => r.id) } : {}) };
   if (open && input.replace) {
     write(root, { ...open, status: 'replaced', closed_at: new Date().toISOString() });
     require('./oxe-agent-coord.cjs').tryAutoLease(root, 'release', { agent_id: `quick:${open.id}`, task: open.id }, { spawn: input.spawn || spawnSync });
   }
   write(root, rec);
-  fs.writeFileSync(currentFile(root), `${JSON.stringify({ id: rec.id }, null, 2)}\n`);
-  if (input.quickFile) {
-    fs.mkdirSync(path.dirname(input.quickFile), { recursive: true });
-    fs.writeFileSync(input.quickFile, quickMd(rec));
+  const prev = readPointer(root).stack.filter((id) => !(open && input.replace && id === open.id));
+  writePointer(root, rec.id, stacking || (open && input.replace) ? [...prev, rec.id] : [rec.id]);
+  const mdFile = stacking ? path.join(root, rec.quick_md) : input.quickFile;
+  if (mdFile) {
+    fs.mkdirSync(path.dirname(mdFile), { recursive: true });
+    fs.writeFileSync(mdFile, quickMd(rec));
   }
   require('./oxe-agent-coord.cjs').tryAutoLease(root, 'register', {
     agent_id: `quick:${rec.id}`,
@@ -183,7 +283,7 @@ function start(root, input = {}) {
     branch,
     write_set: Array.isArray(input.write_set) ? input.write_set : [],
   }, { spawn: input.spawn || spawnSync });
-  return { resumed: false, ...rec, trailers: trailers(rec) };
+  return { resumed: false, ...rec, trailers: trailers(rec), ...(stacking ? { stacked: true, stack: stackOf(root).map((r) => r.id) } : {}) };
 }
 
 /**
@@ -291,7 +391,13 @@ function verifyText(v) {
 }
 
 function done(root, input = {}) {
-  const rec = input.id ? read(root, input.id) : current(root);
+  // 1.23.1: `quick done <KEY|Q-id>` closes one quick of the stack; plain `quick done`, the active one
+  let rec = input.id ? read(root, input.id) : null;
+  if (!rec && input.ref) {
+    rec = ID_RE.test(String(input.ref)) ? read(root, input.ref) : findInStack(root, input.ref);
+    if (!rec) { const st = stackOf(root); throw new Error(`${input.ref} não está aberto nesta worktree${st.length ? `: ${stackLabel(st)}` : ''}`); }
+  }
+  if (!rec && !input.id) rec = current(root);
   if (!rec) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
   if (rec.status !== 'open') throw new Error(`${rec.id} já está ${rec.status}`);
   // OxeSpace 14/11 (OXE-158): --verify is run by the shell; prose in it ("a -> b") became a redirect and left a stray
@@ -321,9 +427,11 @@ function done(root, input = {}) {
   } else if (ci) verify = ci;
   const closed = { ...rec, status: 'done', commits, verify, closed_at: new Date().toISOString(), by_close: input.by || null };
   write(root, closed);
-  try { fs.unlinkSync(currentFile(root)); } catch { /* */ }
+  dropFromStack(root, rec.id);
   require('./oxe-agent-coord.cjs').tryAutoLease(root, 'release', { agent_id: `quick:${rec.id}`, task: rec.id }, { spawn });
-  const marked = markClosed(root, closed, input);
+  const left = stackOf(root);
+  const marked = markClosed(root, closed, { ...input, keepState: left.length > 0 });
+  if (left.length) marked.stack_left = left.map((r) => ({ id: r.id, key: r.key }));
   return { ...closed, closed: true, ...marked };
 }
 
@@ -334,7 +442,7 @@ function done(root, input = {}) {
  */
 function markClosed(root, rec, input = {}) {
   const out = { quick_md_closed: false, state_closed: false };
-  const quickFile = input.quickFile || path.join(root, '.oxe', 'QUICK.md');
+  const quickFile = rec.quick_md ? path.join(root, rec.quick_md) : input.quickFile || path.join(root, '.oxe', 'QUICK.md');
   try {
     const text = fs.readFileSync(quickFile, 'utf8');
     if (new RegExp(`<!--\\s*oxe-quick:\\s*${rec.id}\\b`).test(text) && !/<!--\s*oxe-quick-status:/.test(text)) {
@@ -345,6 +453,8 @@ function markClosed(root, rec, input = {}) {
       out.quick_md_closed = true;
     }
   } catch { /* sem QUICK.md: só o registro */ }
+  // other quicks of the stack still open: the phase stays quick_active
+  if (input.keepState) return out;
   const stateFile = input.stateFile || path.join(root, '.oxe', 'STATE.md');
   try {
     const st = fs.readFileSync(stateFile, 'utf8');
@@ -359,19 +469,13 @@ function markClosed(root, rec, input = {}) {
  * trailers, so a hand commit is never the hole in the origin gate. Without files or --all, what is staged.
  */
 function commit(root, input = {}) {
-  const rec = current(root);
-  if (!rec) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
+  if (!current(root)) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
   const message = String(input.message || '').trim();
   if (message.length < 4) throw new Error('informe a mensagem do commit (-m "<mensagem>")');
   // oxespace 29/11 (lane T): `quick OXE-554` was refused (OXE-553 open) and the next `quick commit -m "fix: … (OXE-554)"`
-  // went silently under OXE-553's trailers. A subject that names other card keys and not the open quick's is refused.
-  if (rec.key && !input.otherCard) {
-    const subject = message.split(/\r?\n/)[0];
-    const keys = [...new Set((subject.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []).map((k) => k.toUpperCase()))].filter((k) => !/^(CR|US|Q)-/.test(k));
-    if (keys.length && !keys.includes(String(rec.key).toUpperCase())) {
-      throw new Error(`a mensagem cita ${keys.join(', ')}, mas o quick aberto é ${rec.id} (${rec.key}): o commit sairia com os trailers de ${rec.key}. Feche o quick aberto (oxe-cc quick done) e abra o de ${keys[0]}, ou use uma worktree por card; se a menção é proposital, passe --other-card`);
-    }
-  }
+  // went silently under OXE-553's trailers. 1.23.1: the subject's card picks the quick of the stack; two open cards,
+  // or a card not open here, are refused (routeMessage)
+  const rec = routeMessage(root, message, { otherCard: Boolean(input.otherCard) });
   const spawn = input.spawn || spawnSync;
   const originMod = require('./oxe-origin.cjs');
   const git = (args) => {
@@ -433,15 +537,15 @@ function commit(root, input = {}) {
  * a quick that did not reproduce, or was dropped. The card is commented, never moved forward.
  */
 function cancel(root, input = {}) {
-  const rec = input.id ? read(root, input.id) : current(root);
-  if (!rec) throw new Error('nenhum quick aberto (oxe-cc quick status)');
+  const rec = input.id ? read(root, input.id) : input.ref ? (ID_RE.test(String(input.ref)) ? read(root, input.ref) : findInStack(root, input.ref)) : current(root);
+  if (!rec) throw new Error(input.ref ? `${input.ref} não está aberto nesta worktree` : 'nenhum quick aberto (oxe-cc quick status)');
   if (rec.status !== 'open') throw new Error(`${rec.id} já está ${rec.status}`);
   const reason = String(input.reason || '').trim();
   if (reason.length < 8) throw new Error('informe o motivo em uma frase (--reason "…"): fica no registro e no card');
   const closed = { ...rec, status: 'abandoned', commits: commitsOf(root, rec.id, input.spawn || spawnSync), cancel: { reason, evidence: input.evidence ? String(input.evidence) : null, by: input.by || null }, closed_at: new Date().toISOString() };
   if (input.dryRun) return { ...closed, dry_run: true, status: rec.status, would_status: 'abandoned' };
   write(root, closed);
-  try { fs.unlinkSync(currentFile(root)); } catch { /* */ }
+  dropFromStack(root, rec.id);
   require('./oxe-agent-coord.cjs').tryAutoLease(root, 'release', { agent_id: `quick:${rec.id}`, task: rec.id }, { spawn: input.spawn || spawnSync });
   return { ...closed, cancelled: true };
 }
@@ -567,6 +671,30 @@ function prTitleOf(rec, commits, explicit) {
 }
 
 /**
+ * 1.23.1 (quick stack): the quicks whose commits sit in `range` (the PR), by their OXE-Quick trailer, in opening order,
+ * each with its commits of the range (newest first, like commitsOf). Quicks with no record are skipped.
+ */
+function quicksInRange(root, range, spawn = spawnSync) {
+  const r = spawn('git', ['log', '--format=%H%x1f%s%x1f%B%x1e', range], { cwd: root, encoding: 'utf8', windowsHide: true });
+  if (!r || r.status !== 0) return [];
+  const byId = new Map();
+  const oldest = new Map();
+  let i = 0;
+  for (const chunk of String(r.stdout || '').split('\x1e')) {
+    i += 1;
+    const [sha, subject, msg] = chunk.replace(/^\s+/, '').split('\x1f');
+    if (!sha || !msg) continue;
+    const m = /^OXE-Quick:\s*(Q-\d{8}-[a-z0-9]{4})\s*$/m.exec(msg);
+    if (!m) continue;
+    if (!byId.has(m[1])) byId.set(m[1], []);
+    byId.get(m[1]).push({ sha: sha.trim(), subject });
+    oldest.set(m[1], i);
+  }
+  return [...byId.entries()].map(([id, commits]) => ({ rec: read(root, id), commits })).filter((c) => c.rec)
+    .sort((a, b) => String(a.rec.started_at).localeCompare(String(b.rec.started_at)) || oldest.get(b.rec.id) - oldest.get(a.rec.id));
+}
+
+/**
  * OXB-C20 #7: `oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base main] [--draft] [--dry-run] [--force]`:
  * checks commit origin, pushes the current branch and opens a PR with `Fecha <KEY>` + quick verification summary.
  */
@@ -623,25 +751,58 @@ function promote(root, input = {}) {
   } catch (err) {
     origin = { ok: true, skipped: true, reason: err.message };
   }
-  const title = prTitleOf(rec, commits, input.title);
-  const bodyLines = [
-    // oxespace 29/11 (lane O): a partial delivery keeps the card open — "Parte de <KEY>" is what alm pr-merged reads as
-    // partial (it only comments the PR link, even with the OXE-Card trailer), instead of "Fecha <KEY>"
-    ...(rec.key ? [`${input.partial ? 'Parte de' : 'Fecha'} ${rec.key}`, ''] : []),
-    '## Objetivo',
-    '',
-    rec.objective,
-    '',
-    '## Rastreabilidade OXE',
-    '',
-    `- \`OXE-Quick: ${rec.id}\``,
-    ...(rec.key ? [`- \`OXE-Card: ${rec.key}\``] : []),
-    ...(rec.verify ? [`- Verificação: ${verifyText(rec.verify)}`] : []),
-    ...(commits.length ? ['', '## Commits', '', ...commits.map((c) => `- \`${String(c.sha).slice(0, 9)}\` ${c.subject}`)] : []),
-    // oxespace 29/11: `--body-file` (evidence, run ids, merge notes) goes under the generated part, which stays whole
-    ...(input.bodyExtra && String(input.bodyExtra).trim() ? ['', String(input.bodyExtra).trim()] : []),
-  ];
+  // `--partial` alone: every card is partial; `--partial KEY1,KEY2`: only those (1.23.1, per card)
+  const partialKeys = Array.isArray(input.partial) ? input.partial.map((k) => String(k).toUpperCase())
+    : typeof input.partial === 'string' ? input.partial.split(',').map((k) => k.trim().toUpperCase()).filter(Boolean) : null;
+  const isPartial = (key) => (partialKeys ? partialKeys.includes(String(key).toUpperCase()) : Boolean(input.partial));
+  const closeLine = (key) => `${isPartial(key) ? 'Parte de' : 'Fecha'} ${key}`;
+  // 1.23.1 (quick stack): the quicks whose commits are in the PR range; two or more make a multi-card PR
+  const cards = input.id ? [] : quicksInRange(root, `${rangeBase}..HEAD`, spawn);
+  const multi = cards.length > 1;
+  let title;
+  let bodyLines;
+  if (!multi) {
+    title = prTitleOf(rec, commits, input.title);
+    bodyLines = [
+      // oxespace 29/11 (lane O): a partial delivery keeps the card open — "Parte de <KEY>" is what alm pr-merged reads as
+      // partial (it only comments the PR link, even with the OXE-Card trailer), instead of "Fecha <KEY>"
+      ...(rec.key ? [closeLine(rec.key), ''] : []),
+      '## Objetivo',
+      '',
+      rec.objective,
+      '',
+      '## Rastreabilidade OXE',
+      '',
+      `- \`OXE-Quick: ${rec.id}\``,
+      ...(rec.key ? [`- \`OXE-Card: ${rec.key}\``] : []),
+      ...(rec.verify ? [`- Verificação: ${verifyText(rec.verify)}`] : []),
+      ...(commits.length ? ['', '## Commits', '', ...commits.map((c) => `- \`${String(c.sha).slice(0, 9)}\` ${c.subject}`)] : []),
+    ];
+  } else {
+    rec = cards[0].rec;
+    const keyed = cards.filter((c) => c.rec.key);
+    title = input.title && String(input.title).trim() ? String(input.title).trim()
+      : shortenTitle(`${keyed.map((c) => c.rec.key).join(', ') || 'quick'}: ${rec.objective}`);
+    bodyLines = [
+      // one line per card: alm pr-merged closes the "Fecha" ones and only comments the "Parte de" ones
+      ...(keyed.length ? [...keyed.map((c) => closeLine(c.rec.key)), ''] : []),
+      '## Objetivo',
+      '',
+      ...cards.map((c) => `- ${c.rec.key ? `${c.rec.key}: ` : ''}${c.rec.objective}`),
+      '',
+      '## Rastreabilidade OXE',
+      '',
+      ...cards.map((c) => `- \`OXE-Quick: ${c.rec.id}\`${c.rec.key ? ` · \`OXE-Card: ${c.rec.key}\`` : ''}${c.rec.verify ? ` · Verificação: ${verifyText(c.rec.verify)}` : ''}`),
+      '',
+      '## Commits',
+      ...cards.flatMap((c) => ['', `### ${c.rec.key || c.rec.id}`, '', ...c.commits.map((x) => `- \`${String(x.sha).slice(0, 9)}\` ${x.subject}`)]),
+    ];
+  }
+  // oxespace 29/11: `--body-file` (evidence, run ids, merge notes) goes under the generated part, which stays whole
+  if (input.bodyExtra && String(input.bodyExtra).trim()) bodyLines.push('', String(input.bodyExtra).trim());
   const body = bodyLines.join('\n');
+  const multiOut = multi ? { cards: cards.map((c) => ({ id: c.rec.id, key: c.rec.key, status: c.rec.status, commits: c.commits.length, partial: c.rec.key ? isPartial(c.rec.key) : false })) } : {};
+  const allCommits = multi ? cards.reduce((n, c) => n + c.commits.length, 0) : commits.length;
   if (input.dryRun || !input.openPr) {
     return {
       promoted: false,
@@ -653,7 +814,8 @@ function promote(root, input = {}) {
       base,
       title,
       body,
-      commits: commits.length,
+      commits: allCommits,
+      ...multiOut,
       origin,
       range_base: rangeBase,
       warnings,
@@ -673,8 +835,8 @@ function promote(root, input = {}) {
     throw new Error(`gh pr create falhou: ${(prRes.stderr || prRes.stdout || '').trim()}`);
   }
   const prUrl = String(prRes.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
-  const updated = { ...rec, pr: prUrl || null, promoted_at: new Date().toISOString() };
-  write(root, updated);
+  const promotedAt = new Date().toISOString();
+  for (const r of multi ? cards.map((c) => read(root, c.rec.id) || c.rec) : [rec]) write(root, { ...r, pr: prUrl || null, promoted_at: promotedAt });
   return {
     promoted: true,
     id: rec.id,
@@ -684,11 +846,12 @@ function promote(root, input = {}) {
     title,
     body,
     pr: prUrl || null,
-    commits: commits.length,
+    commits: allCommits,
+    ...multiOut,
     origin,
     range_base: rangeBase,
     warnings,
   };
 }
 
-module.exports = { start, done, ciEvidence, parseCiRef, verifyText, commit, cancel, promote, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };
+module.exports = { start, done, commit, cancel, promote, switchTo, stackOf, findInStack, routeMessage, subjectKeys, ciEvidence, parseCiRef, verifyText, quicksInRange, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };

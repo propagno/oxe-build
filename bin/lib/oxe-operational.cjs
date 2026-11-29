@@ -2868,8 +2868,22 @@ function discoverInheritedAlmConfig(projectRoot, activeSession, explicitAlmDir =
 async function runtimeQuick(projectRoot, activeSession, options = {}) {
   const q = require('./oxe-quick.cjs');
   const action = options.action || 'status';
-  if (action === 'status') return { open: q.current(projectRoot) };
+  if (action === 'status') {
+    const stack = q.stackOf(projectRoot);
+    const open = q.current(projectRoot);
+    return { open, ...(stack.length > 1 ? { stack: stack.map((r) => ({ id: r.id, key: r.key, objective: r.objective, active: Boolean(open && r.id === open.id) })) } : {}) };
+  }
+  // 1.23.1 (quick stack): `quick list --stack` — the open quicks of this worktree, the active one marked
+  if (action === 'list' && options.stack) {
+    const open = q.current(projectRoot);
+    return { stack: q.stackOf(projectRoot).map((r) => ({ ...r, active: Boolean(open && r.id === open.id) })) };
+  }
   if (action === 'list') return { quicks: q.list(projectRoot, { local: Boolean(options.local) }) };
+  if (action === 'switch') {
+    const out = q.switchTo(projectRoot, options.target || options.id || options.key);
+    appendEvent(projectRoot, activeSession, { type: 'QuickSwitched', payload: { id: out.id, key: out.key } });
+    return out;
+  }
   if (action === 'commit') {
     const out = q.commit(projectRoot, { message: options.message, paths: options.paths, all: options.all, dryRun: options.dryRun, otherCard: Boolean(options.otherCard) });
     if (!out.dry_run) appendEvent(projectRoot, activeSession, { type: 'QuickCommitted', payload: { id: out.id, sha: out.sha, files: out.files.length } });
@@ -2890,7 +2904,7 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
       dryRun: Boolean(options.dryRun),
       force: Boolean(options.force),
       title: options.title || null,
-      partial: Boolean(options.partial),
+      partial: typeof options.partial === 'string' ? options.partial : Boolean(options.partial),
       bodyExtra: options.bodyFile ? fs.readFileSync(options.bodyFile, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim() : (options.bodyExtra || null),
       spawn: options.spawn,
     });
@@ -2944,10 +2958,10 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
   if (action === 'start' && cfg && cfg.provider !== 'none' && !resolvedKey) throw new Error('com ALM configurado, o quick nomeia o card: oxe-cc quick <KEY> "<objetivo>"');
   const paths = resolveRuntimeArtifactPaths(projectRoot, activeSession);
   const rec = action === 'start'
-    ? q.start(projectRoot, { key: resolvedKey, objective: resolvedObjective, by: options.by, replace: options.replace, dryRun: options.dryRun, quickFile: paths.quick || path.join(projectRoot, '.oxe', 'QUICK.md') })
+    ? q.start(projectRoot, { key: resolvedKey, objective: resolvedObjective, by: options.by, replace: options.replace, stack: Boolean(options.stack), dryRun: options.dryRun, quickFile: paths.quick || path.join(projectRoot, '.oxe', 'QUICK.md') })
     : action === 'cancel'
-      ? q.cancel(projectRoot, { reason: options.reason, evidence: options.evidence, by: options.by, id: options.id, dryRun: options.dryRun })
-      : q.done(projectRoot, { verify: options.verify, ci: options.ci, ghSpawn: options.ghSpawn, noCommit: options.noCommit, by: options.by, id: options.id, dryRun: options.dryRun });
+      ? q.cancel(projectRoot, { reason: options.reason, evidence: options.evidence, by: options.by, id: options.id, ref: options.target, dryRun: options.dryRun })
+      : q.done(projectRoot, { verify: options.verify, ci: options.ci, ghSpawn: options.ghSpawn, noCommit: options.noCommit, by: options.by, id: options.id, ref: options.target, dryRun: options.dryRun });
   // a dry run writes no local state either (no record, no QUICK.md, no event, no commit) — the G13 rule, locally
   if (action === 'start' && !rec.resumed && !rec.dry_run) appendEvent(projectRoot, activeSession, { type: 'QuickStarted', payload: { id: rec.id, key: rec.key } });
   if (action === 'cancel' && rec.cancelled) appendEvent(projectRoot, activeSession, { type: 'QuickAbandoned', payload: { id: rec.id, key: rec.key, reason: rec.cancel.reason, evidence: rec.cancel.evidence } });
@@ -3021,7 +3035,15 @@ function runtimeCheckOrigin(projectRoot, activeSession, options = {}) {
 
 /** G11 — the commit-msg hook (`oxe-cc ship commit-msg <file>`), installed by `oxe-cc guards install`. */
 function runtimeCommitMsg(projectRoot, activeSession, options = {}) {
-  return require('./oxe-origin.cjs').commitMsg(projectRoot, options.file, { config: readProjectConfig(projectRoot) || {}, currentQuick: require('./oxe-quick.cjs').current(projectRoot), spawn: options.spawn });
+  return require('./oxe-origin.cjs').commitMsg(projectRoot, options.file, { config: readProjectConfig(projectRoot) || {}, currentQuick: quickForCommitMsg(projectRoot, options.file), spawn: options.spawn });
+}
+
+/** 1.23.1 (quick stack): the hook appends the trailers of the stack quick the subject names, else the active one's. */
+function quickForCommitMsg(projectRoot, file) {
+  const q = require('./oxe-quick.cjs');
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n').filter((l) => !l.startsWith('#')).join('\n'); } catch { /* */ }
+  try { return q.routeMessage(projectRoot, text, { lenient: true }); } catch { return q.current(projectRoot); }
 }
 
 /**

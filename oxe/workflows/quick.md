@@ -17,6 +17,8 @@ Use este caminho quando o pedido cabe em um domínio e em poucos arquivos (corre
 3. `oxe-cc quick commit -m "<tipo>: <resumo>" --all` — o CLI commita com `OXE-Quick`. (Commit é local; não precisa de outro OK além do pedido do quick.)
 4. `oxe-cc quick done --verify "<comando da suíte>"` — o CLI roda a verificação e só fecha com ela verde. Vermelha: corrija e repita o passo 3 e este. Onde a política proíbe testes locais (só CI), a evidência é o CI: faça push e use `oxe-cc quick done --ci <run-id|#PR|url>` — só fecha com todos os jobs/checks verdes no mesmo SHA do HEAD da branch (os dois juntos valem as duas evidências).
 5. Responda em até 6 linhas: objetivo, o que mudou, a verificação (comando e resultado) e o próximo passo de `oxe-cc status --json`.
+
+**Vários cards num PR (stack):** com um quick aberto, `oxe-cc quick open <KEY2> "<objetivo>"` (ou `quick <KEY2> …` na mesma branch) põe outro card no stack da branch e o torna ativo; `quick switch <KEY>` troca o ativo e `quick list --stack` mostra o stack. `quick commit` vai para o card citado no assunto (sem chave: o ativo); um commit por card — citar dois cards abertos ou um card fora do stack é recusado. `quick done <KEY>` fecha um card; `quick promote` abre um PR com uma linha `Fecha <KEY>` por card (`--partial <KEY>` deixa só aquele como `Parte de`).
 Passe ao fluxo completo abaixo (QUICK.md com passos, agentes PDDA) só quando houver 2 ou mais domínios, 5 ou mais passos ou a flag `--agents`. Mais de 8 arquivos, contrato público ou segurança: pare e recomende `/oxe-spec`.
 </caminho_curto>
 

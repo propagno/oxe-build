@@ -451,14 +451,16 @@ function createOpsCommandRegistry(deps = {}) {
     {
       name: 'quick',
       async handler(argv) {
-        const SUBS = ['status', 'trailers', 'list', 'done', 'start', 'commit', 'cancel', 'promote'];
+        const SUBS = ['status', 'trailers', 'list', 'done', 'start', 'open', 'switch', 'commit', 'cancel', 'promote'];
         if (argv.includes('--help') || argv.includes('-h')) {
           console.log(`\n  oxe-cc quick <KEY> "<objetivo>" [--by <papel>] [--replace] [--alm-dir <pasta>] [--no-alm] [--apply|--dry-run] [--plain|--json]
-  oxe-cc quick status | trailers | list [--plain|--json]                                                                  o quick aberto, as linhas de trailer, os quicks do projeto
-  oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers
-  oxe-cc quick cancel --reason "…" [--evidence <url|caminho>] [--no-alm] [--apply|--dry-run] [--plain|--json]             abandona o quick aberto (nunca "feito"); o card é comentado, não avança
-  oxe-cc quick done [--verify "<comando>"] [--ci <run-id|#PR|url>] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]   fecha: commits com OXE-Quick, verificação rodada pelo CLI ou o CI verde no HEAD da branch
-  oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--partial] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY> (Parte de <KEY> com --partial: o merge não fecha o card)
+  oxe-cc quick open <KEY> "<objetivo>" [...]                                                                              mais um card no stack da branch (vários cards num PR); vira o ativo
+  oxe-cc quick switch <KEY|Q-id>                                                                                          troca o quick ativo do stack
+  oxe-cc quick status | trailers | list [--stack] [--plain|--json]                                                        o quick aberto, as linhas de trailer, os quicks do projeto (--stack: o stack da branch, * = ativo)
+  oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers (com stack: o card citado no assunto, senão o ativo)
+  oxe-cc quick cancel [<KEY|Q-id>] --reason "…" [--evidence <url|caminho>] [--no-alm] [--apply|--dry-run] [--plain|--json]             abandona o quick (nunca "feito"); o card é comentado, não avança
+  oxe-cc quick done [<KEY|Q-id>] [--verify "<comando>"] [--ci <run-id|#PR|url>] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]   fecha: commits com OXE-Quick, verificação rodada pelo CLI ou o CI verde no HEAD da branch
+  oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--partial [<KEY>[,<KEY>]]] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY> por card (Parte de <KEY> com --partial: o merge não fecha o card)
 
   Modos de escrita:
     --dry-run       simula sem gravar nem localmente (.oxe/quick/ e QUICK.md ficam intactos; commits sem origem falham no hook commit-msg).
@@ -495,7 +497,9 @@ function createOpsCommandRegistry(deps = {}) {
           // promote: Markdown appended to the generated PR body (evidence, run ids, merge notes), read as UTF-8
           else if (a === '--body-file' && argv[i + 1]) o.bodyFile = path.resolve(argv[++i]);
           // promote: a partial delivery — the PR says "Parte de <KEY>" and the merge does not close the card
-          else if (a === '--partial' || a === '--refs' || a === '--keep-open') o.partial = true;
+          // 1.23.1: `--partial KEY1,KEY2` makes only those cards partial
+          else if (a === '--partial' || a === '--refs' || a === '--keep-open') o.partial = argv[i + 1] != null && /^[A-Za-z][A-Za-z0-9]*-\d+(,[A-Za-z][A-Za-z0-9]*-\d+)*$/.test(argv[i + 1]) ? String(argv[++i]).toUpperCase() : true;
+          else if (a === '--stack') o.stack = true;
           else if (['--by', '--verify', '--ci', '--id', '--key', '--objective', '--reason', '--evidence', '--base', '--title'].includes(a) && argv[i + 1] != null) o[a.slice(2)] = String(argv[++i]);
           else if (!a.startsWith('-')) positional.push(a);
           else { console.error(`${red}Opção desconhecida:${reset} ${a}`); process.exitCode = 1; return; }
@@ -503,6 +507,10 @@ function createOpsCommandRegistry(deps = {}) {
         let action = 'status';
         if (positional[0] && SUBS.includes(positional[0])) action = positional.shift();
         else if (positional.length || o.fromCard) action = 'start';
+        // 1.23.1 (quick stack): `quick open` is a start that joins the branch's stack
+        if (action === 'open') { action = 'start'; o.stack = true; }
+        if (['done', 'switch', 'cancel'].includes(action) && positional[0]) o.target = positional.shift();
+        if (action === 'switch' && !o.target) { console.error(`${red}✗${reset} informe o card ou o id: oxe-cc quick switch <KEY|Q-id>`); process.exitCode = 1; return; }
         if (action === 'commit') o.paths = positional;
         if (action === 'list' && !o.all) o.local = true;
         if (action === 'start') {
@@ -526,8 +534,17 @@ function createOpsCommandRegistry(deps = {}) {
             if (a.move) console.log(`  ${tag}${a.move.skipped ? `não moveu: ${a.move.why}` : a.move.planned ? `moveria para "${a.move.planned.state}"` : a.move.queued ? 'movimento na fila do MCP' : a.move.changed === false ? `já em "${a.move.state}"` : `→ movido para "${a.move.state}"`}`);
             if (a.dry_run) console.log(`  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
           };
-          if (action === 'status') console.log(out.open ? `  quick aberto: ${out.open.id}${out.open.key ? ` (${out.open.key})` : ''} — ${out.open.objective}` : '  nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
-          else if (action === 'trailers') console.log(out.trailers.join('\n'));
+          const stackLines = (rows) => { for (const r of rows) console.log(`  ${r.active ? '*' : ' '} ${r.key || '—'} ${r.id} — ${r.objective}`); };
+          if (action === 'status') {
+            console.log(out.open ? `  quick aberto: ${out.open.id}${out.open.key ? ` (${out.open.key})` : ''} — ${out.open.objective}` : '  nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
+            if (out.stack) { console.log(`  stack da branch (${out.stack.length}, * = ativo):`); stackLines(out.stack); }
+          } else if (action === 'switch') {
+            console.log(`  ${green}✓${reset} ativo: ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}`);
+            stackLines(out.stack);
+          } else if (action === 'list' && out.stack) {
+            if (!out.stack.length) console.log('  nenhum quick aberto nesta worktree (oxe-cc quick <KEY> "<objetivo>")');
+            else { console.log(`  stack da branch (${out.stack.length}, * = ativo):`); stackLines(out.stack); }
+          } else if (action === 'trailers') console.log(out.trailers.join('\n'));
           else if (action === 'commit' && out.dry_run) console.log(`  ${yellow}(simulação)${reset} commitaria ${out.files.length} arquivo(s): ${out.files.join(', ') || '—'}\n${out.message.split('\n').map((l) => `      ${l}`).join('\n')}\n  ${dim}nada foi preparado nem commitado${reset}`);
           else if (action === 'commit') {
             console.log(`  ${green}✓${reset} ${out.sha.slice(0, 9)} ${out.message.split('\n')[0]} · ${out.merge ? `merge${out.files.length ? ` (${out.files.length} arquivo(s))` : ' sem mudança de arquivo'}` : `${out.files.length} arquivo(s)`} · ${out.id}${out.key ? ` (${out.key})` : ''}`);
@@ -542,7 +559,7 @@ function createOpsCommandRegistry(deps = {}) {
               console.log(`  ${mark} ${r.id} ${String(r.status || '').padEnd(8)} ${r.key || '—'}${loc} · ${(r.commits || []).length} commit(s) · ${r.objective}`);
             }
           } else if (action === 'start') {
-            console.log(out.dry_run ? `  ${yellow}(simulação)${reset} abriria ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.would_replace ? ` · substituiria ${out.would_replace}` : ''}` : `  ${green}✓${reset} ${out.resumed ? 'retomado' : 'aberto'}: ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}`);
+            console.log(out.dry_run ? `  ${yellow}(simulação)${reset} abriria ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.would_replace ? ` · substituiria ${out.would_replace}` : ''}${out.would_stack ? ` · no stack com ${out.would_stack.join(', ')}` : ''}` : `  ${green}✓${reset} ${out.resumed ? 'retomado' : 'aberto'}: ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.stacked ? ` · stack da branch: ${out.stack.length} quick(s), este é o ativo` : ''}`);
             console.log(`  commits deste quick levam: ${out.trailers.join(' · ')}`);
             almLine(out.alm);
             if (out.dry_run) console.log(`  ${dim}simulação: nenhum registro, QUICK.md, evento ou card gravado${reset}`);
@@ -555,6 +572,7 @@ function createOpsCommandRegistry(deps = {}) {
             if (out.closed === false) { console.log(`  ${red}✗${reset} ${out.id}: a verificação falhou (exit ${out.verify.exit}); o quick continua aberto\n${out.verify.tail.split('\n').map((l) => `      ${l}`).join('\n')}`); process.exitCode = 1; return; }
             const ciEv = out.verify && (out.verify.kind === 'ci' ? out.verify : out.verify.ci);
             console.log(`  ${green}✓${reset} ${out.id}${out.key ? ` (${out.key})` : ''} concluído · ${out.commits.length} commit(s)${out.verify && out.verify.command ? ` · verificação ${out.verify.ok ? 'passou' : 'falhou'}` : ''}${ciEv ? ` · verificado pelo CI: ${ciEv.url} em ${String(ciEv.head).slice(0, 7)} (${ciEv.jobs} job(s))` : ''}${!out.verify ? ' · sem verificação informada' : ''}`);
+            if (out.stack_left) console.log(`  ${dim}ainda abertos no stack: ${out.stack_left.map((r) => r.key || r.id).join(', ')}${reset}`);
             almLine(out.alm);
             try {
               const nx = oxeHealth.buildHealthReport(o.dir).next;
@@ -566,7 +584,7 @@ function createOpsCommandRegistry(deps = {}) {
             if (out.promoted) {
               console.log(`  ${green}✓${reset} PR aberto para ${out.id}${out.key ? ` (${out.key})` : ''}: ${out.pr || out.title}`);
             } else {
-              console.log(`  ${yellow}(simulação)${reset} abriria PR para ${out.id}${out.key ? ` (${out.key})` : ''} (${out.branch || 'HEAD'} → ${out.base}): ${out.title}`);
+              console.log(`  ${yellow}(simulação)${reset} abriria PR para ${out.cards ? out.cards.map((c) => `${c.key || c.id}${c.partial ? ' (parte)' : ''}`).join(', ') : `${out.id}${out.key ? ` (${out.key})` : ''}`} (${out.branch || 'HEAD'} → ${out.base}): ${out.title}`);
               if (o.bodyFile) console.log(`  ${dim}corpo: seções geradas + ${path.basename(o.bodyFile)} (${out.body.split('\n').length} linha(s); --json mostra o texto)${reset}`);
               console.log(`  ${dim}para fazer push e abrir o PR, rode: oxe-cc quick promote --open-pr${reset}`);
             }
