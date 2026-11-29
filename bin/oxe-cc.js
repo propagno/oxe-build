@@ -7460,6 +7460,7 @@ async function main() {
       } else if (action === 'version') console.log(out.exists ? `  ${dim}= versão ${out.version} já existe${out.released ? ' (lançada)' : ''}${reset}` : out.planned ? `  ${yellow}[ensaio]${reset} criaria a versão ${out.version}` : `  ${green}✓${reset} versão ${out.version} criada`);
       else if (out.planned) {
         console.log(`  ${yellow}[ensaio]${reset} criaria ${out.planned.type} "${out.planned.summary}"${out.planned.epic ? ` · épico ${out.planned.epic}` : ''}${out.planned.version ? ` · versão ${out.planned.version}` : ''}${out.planned.priority ? ` · prioridade ${out.planned.priority}` : ''} · rótulos ${out.planned.labels.join(', ')} · ${out.planned.description_lines} linha(s) de descrição (ref ${out.ref})${out.offline ? ' · conferido offline (sem credencial)' : ''}`);
+        if (out.planned.type_note) console.log(`  ${yellow}!${reset} ${out.planned.type_note}`);
         if (out.lint) {
           console.log(`  ${out.lint.ok ? `${green}✓${reset}` : `${red}✗${reset}`} lint do arquivo (refine): ${out.lint.criteria} critério(s)${out.lint.needs_info ? ' · com "A confirmar" (needs-info)' : ''}`);
           for (const e of out.lint.errors) console.log(`      ${red}✗${reset} ${e}`);
@@ -7468,7 +7469,7 @@ async function main() {
         }
         // OXB-C28-8: the last line says the rehearsal wrote nothing and how to write
         console.log(`  ensaio: nada gravado — rode de novo com --apply para criar o card${out.lint && !out.lint.ok ? ' (depois de corrigir o lint acima)' : ''}`);
-      } else console.log(out.reused ? `  ${dim}= ${out.ref} já existe: ${out.key}${reset}` : `  ${green}✓${reset} ${out.ref} → ${out.key} (${out.status || 'criado'})${out.confirmed ? '' : ` ${yellow}(releitura não confirmou)${reset}`}`);
+      } else console.log(out.reused ? `  ${dim}= ${out.ref} já existe: ${out.key}${reset}` : `  ${green}✓${reset} ${out.ref} → ${out.key} (${out.status || 'criado'})${out.confirmed ? '' : ` ${yellow}(releitura não confirmou)${reset}`}${out.type_note ? `\n  ${yellow}!${reset} ${out.type_note}` : ''}`);
     } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }
     return;
   }

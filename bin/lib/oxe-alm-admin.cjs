@@ -116,7 +116,13 @@ async function intake(rest, cfg, input, ctx) {
   if (input.from && !input.fromText) body += `\n\nOrigem: ${input.from}`;
   const types = { epic: 'Epic', story: 'Story', task: 'Task', bug: 'Task', ...(cfg.p.types || {}) };
   // the project's Bug type when it has one (OXE-292); offline (dry run without credentials) keeps the map
-  if (kind === 'bug' && !input.offline) types.bug = (await bugIssueType(rest, cfg)).name;
+  // oxespace 29/11: a `--type bug` that becomes a Task says so (the project has no Bug type), in the dry run and the result
+  let typeNote = null;
+  if (kind === 'bug' && !input.offline) {
+    const bt = await bugIssueType(rest, cfg);
+    types.bug = bt.name;
+    if (bt.source === 'fallback') typeNote = `o projeto ${cfg.p.project} não tem um tipo Bug: vira ${bt.name} com o label ${cfg.p.bug_label || 'bug'} (ou mapeie alm.jira.types.bug)`;
+  }
   const priority = input.priority && !input.offline ? await priorityOf(rest, input.priority) : input.priority ? String(input.priority) : null;
   const fields = {
     project: { key: cfg.p.project },
@@ -132,7 +138,7 @@ async function intake(rest, cfg, input, ctx) {
     // the file is checked offline too: the sections of the type, the CA format, the refine lint (a reader session
     // validates the card before handing it to the writer)
     const lint = input.fromText ? refine.lintSpec(input.fromText, kind) : null;
-    return { ref, planned: { type: types[kind], summary, labels, epic: input.epic || null, version: input.version || null, priority: priority || null, description_lines: body.split('\n').length }, ...(lint ? { lint: { ok: lint.ok, errors: lint.errors, warnings: lint.warnings, criteria: lint.criteria.length, needs_info: lint.needs_info } } : {}), offline: Boolean(input.offline) };
+    return { ref, planned: { type: types[kind], summary, labels, epic: input.epic || null, version: input.version || null, priority: priority || null, description_lines: body.split('\n').length, ...(typeNote ? { type_note: typeNote } : {}) },...(lint ? { lint: { ok: lint.ok, errors: lint.errors, warnings: lint.warnings, criteria: lint.criteria.length, needs_info: lint.needs_info } } : {}), offline: Boolean(input.offline) };
   }
   const found = await rest.request('GET', `${rest.site}/rest/api/3/search/jql?jql=${encodeURIComponent(`project = "${cfg.p.project}" AND labels = "${label}"`)}&fields=summary&maxResults=1`);
   if (found && found.issues && found.issues[0]) {
@@ -148,7 +154,7 @@ async function intake(rest, cfg, input, ctx) {
     try { versionFix = await alm.provider(cfg, ctx.options).setFixVersion(created.key, String(input.version)); } catch (err) { versionFix = { ok: false, error: err.message }; }
   }
   const readPriority = back && back.fields && back.fields.priority ? back.fields.priority.name : null;
-  return { ref, key: created.key, created: true, type: types[kind], status: back && back.fields && back.fields.status ? back.fields.status.name : null, ...(priority ? { priority: readPriority, priority_confirmed: readPriority === priority } : {}), confirmed: Boolean(back) && (!priority || readPriority === priority), ...(versionFix ? { version_set: versionFix.ok !== false } : {}) };
+  return { ref, key: created.key, created: true, type: types[kind], ...(typeNote ? { type_note: typeNote } : {}),status: back && back.fields && back.fields.status ? back.fields.status.name : null, ...(priority ? { priority: readPriority, priority_confirmed: readPriority === priority } : {}), confirmed: Boolean(back) && (!priority || readPriority === priority), ...(versionFix ? { version_set: versionFix.ok !== false } : {}) };
 }
 
 /** `version ensure <name>`: the fix version exists in the project (created when missing). */
