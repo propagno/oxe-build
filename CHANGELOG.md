@@ -51,6 +51,10 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
   - `alm comment` converte Markdown em ADF (negrito, código, listas, blocos ```);
   - `alm intake --apply` roda o lint do arquivo de spec e recusa quando ele falha (`--force-lint` cria mesmo assim); um texto livre, como um estudo, segue aceito;
   - `alm search "<texto ou JQL>"`, só leitura, para procurar duplicata antes de um intake;
+  - as credenciais do Jira são lidas na hora da chamada: no Windows, um token renovado na variável de usuário vale mesmo num processo aberto antes da renovação (um `env` passado pelo SDK ou por um teste é usado como veio; `OXE_ALM_USER_ENV=0` desliga a leitura);
+  - no modo `--plain`, o texto que veio do usuário ou do Jira (título do intake, comentário, títulos do `alm list` e do `alm search`) sai como foi escrito; só os glifos do próprio CLI viram ASCII;
+  - `alm intake` termina com a chave sozinha na última linha (`tail -1`), e o `--json` traz `key` no topo;
+  - o lint do `alm intake`/`refine` diz como corrigir um "A confirmar" sem pergunta (escrever a pergunta em "## Perguntas em aberto" ou tirar a marca), e o esqueleto de task traz uma linha `_Exemplo: …_` por seção obrigatória, que o lint ignora;
   - `quick promote --body-file` acrescenta texto sob o corpo gerado do PR;
   - `quick promote --partial` (ou `--refs`, `--keep-open`) abre o PR com "Parte de <KEY>" em vez de "Fecha <KEY>": numa entrega parcial, o merge não fecha o card.
 - **Docs:**
