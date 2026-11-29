@@ -39,6 +39,9 @@ describe('item 10 — credenciais do Jira lidas na hora da chamada', () => {
       assert.equal(env2.JIRA_API_TOKEN, 'velho');
       // off Windows without an injected reader, process.env as is
       assert.equal(alm.credentialEnv(['JIRA_API_TOKEN'], { platform: 'linux' }), process.env);
+      // OXE_ALM_USER_ENV=0 turns the registry read off (a hermetic child process)
+      process.env.OXE_ALM_USER_ENV = '0';
+      try { assert.equal(alm.credentialEnv(['JIRA_API_TOKEN'], { platform: 'win32' }), process.env); } finally { delete process.env.OXE_ALM_USER_ENV; }
     } finally {
       for (const [k, v] of [['JIRA_SITE', saved.s], ['JIRA_EMAIL', saved.e], ['JIRA_API_TOKEN', saved.t]]) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;

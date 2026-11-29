@@ -232,6 +232,8 @@ function cachedUserEnvVar(name) {
  */
 function credentialEnv(names, options = {}) {
   if (options.env) return options.env;
+  // a hermetic child process (a test that spawns the CLI) can turn the User-scope read off
+  if (process.env.OXE_ALM_USER_ENV === '0' && typeof options.userEnv !== 'function') return process.env;
   const reader = typeof options.userEnv === 'function'
     ? options.userEnv
     : (options.platform || process.platform) === 'win32' ? cachedUserEnvVar : null;
