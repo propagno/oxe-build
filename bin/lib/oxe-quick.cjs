@@ -214,6 +214,82 @@ function gitBash() {
   return first ? first.trim() : null;
 }
 
+/**
+ * 1.23.1 (oxespace 29/11): `quick done --ci <run-id|#pr|url>` — under a CI-only policy the GitHub Actions result is
+ * the verification. `ref`: a run id (digits), a run URL (…/actions/runs/<id>), a PR (`#123`) or a PR URL (…/pull/123).
+ */
+function parseCiRef(ref) {
+  const s = String(ref || '').trim();
+  let m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)/i.exec(s);
+  if (m) return { kind: 'run', id: m[2], repo: m[1] };
+  m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/i.exec(s);
+  if (m) return { kind: 'pr', id: m[2], repo: m[1] };
+  m = /^#(\d+)$/.exec(s);
+  if (m) return { kind: 'pr', id: m[1], repo: null };
+  if (/^\d+$/.test(s)) return { kind: 'run', id: s, repo: null };
+  return null;
+}
+
+const CI_OK = new Set(['success', 'skipped', 'neutral']);
+
+/**
+ * Resolves a CI reference with `gh` and judges it against the quick branch's HEAD. Returns the evidence
+ * `{ kind: 'ci', run, url, head, ok: true, jobs }` or throws with the reason (red jobs, still pending, head mismatch).
+ * `ghSpawn` is injectable (tests use a fake gh); git runs through `spawn`.
+ */
+function ciEvidence(root, ref, opts = {}) {
+  const parsed = parseCiRef(ref);
+  if (!parsed) throw new Error(`--ci espera o id do run, a URL do run, #<PR> ou a URL do PR: "${ref}"`);
+  const spawn = opts.spawn || spawnSync;
+  const gh = opts.ghSpawn || spawn;
+  const headRes = spawn('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  const head = headRes && headRes.status === 0 ? String(headRes.stdout || '').trim() : '';
+  if (!head) throw new Error('--ci: não deu para ler o HEAD da branch (git rev-parse HEAD)');
+  const repoArgs = parsed.repo ? ['--repo', parsed.repo] : [];
+  const ghJson = (args) => {
+    const r = gh('gh', [...args, ...repoArgs], { cwd: root, encoding: 'utf8', windowsHide: true });
+    if (!r || r.status !== 0) throw new Error(`--ci: gh ${args.slice(0, 2).join(' ')} falhou: ${String((r && (r.stderr || r.stdout)) || 'gh indisponível').trim().split('\n')[0]}`);
+    try { return JSON.parse(String(r.stdout || '')); } catch { throw new Error(`--ci: resposta do gh ${args.slice(0, 2).join(' ')} não é JSON`); }
+  };
+  let checks; let sha; let url; let label;
+  if (parsed.kind === 'run') {
+    const run = ghJson(['run', 'view', parsed.id, '--json', 'headSha,status,conclusion,jobs,url']);
+    sha = String(run.headSha || '');
+    url = run.url || String(ref);
+    label = `run ${parsed.id}`;
+    const jobs = Array.isArray(run.jobs) ? run.jobs : [];
+    checks = jobs.map((j) => ({ name: j.name, done: String(j.status || '').toLowerCase() === 'completed', conclusion: String(j.conclusion || '').toLowerCase() }));
+    if (String(run.status || '').toLowerCase() !== 'completed' && checks.every((c) => c.done)) checks.push({ name: label, done: false, conclusion: '' });
+    if (!checks.length) checks.push({ name: label, done: String(run.status || '').toLowerCase() === 'completed', conclusion: String(run.conclusion || '').toLowerCase() });
+  } else {
+    const pr = ghJson(['pr', 'view', parsed.id, '--json', 'headRefOid,statusCheckRollup,url']);
+    sha = String(pr.headRefOid || '');
+    url = pr.url || String(ref);
+    label = `PR #${parsed.id}`;
+    const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
+    checks = rollup.map((c) => (c && (c.__typename === 'StatusContext' || (c.state && !c.status))
+      ? { name: c.context || c.name, done: !['PENDING', 'EXPECTED'].includes(String(c.state || '').toUpperCase()), conclusion: String(c.state || '').toLowerCase() }
+      : { name: c.name || c.workflowName, done: String(c.status || '').toUpperCase() === 'COMPLETED', conclusion: String(c.conclusion || '').toLowerCase() }));
+    if (!checks.length) throw new Error(`--ci: ${label} não tem nenhum check — não há o que provar`);
+  }
+  const pending = checks.filter((c) => !c.done);
+  if (pending.length) throw new Error(`--ci: ${label} ainda não terminou (${pending.map((c) => c.name).join(', ')}): espere o CI e repita`);
+  const red = checks.filter((c) => !CI_OK.has(c.conclusion));
+  if (red.length) throw new Error(`--ci: ${label} não está verde: ${red.map((c) => `${c.name} (${c.conclusion || 'sem conclusão'})`).join(', ')}`);
+  if (!sha || sha.toLowerCase() !== head.toLowerCase()) throw new Error(`--ci: ${label} rodou em ${sha ? sha.slice(0, 9) : '(sem sha)'}, mas o HEAD da branch é ${head.slice(0, 9)}: faça push e use o CI deste HEAD`);
+  return { kind: 'ci', run: parsed.kind === 'pr' ? `#${parsed.id}` : parsed.id, url, head, ok: true, jobs: checks.length };
+}
+
+/** One line on how a quick was verified (QUICK.md, the card, the PR body). */
+function verifyText(v) {
+  if (!v) return null;
+  const ci = v.kind === 'ci' ? v : v.ci || null;
+  const parts = [];
+  if (v.command) parts.push(`\`${v.command}\` → ${v.ok ? 'passou' : `falhou (exit ${v.exit})`}`);
+  if (ci) parts.push(`verificado pelo CI: ${ci.url} em ${String(ci.head || '').slice(0, 7)}`);
+  return parts.join(' · ');
+}
+
 function done(root, input = {}) {
   const rec = input.id ? read(root, input.id) : current(root);
   if (!rec) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
@@ -225,7 +301,9 @@ function done(root, input = {}) {
   const commits = commitsOf(root, rec.id, spawn);
   if (!commits.length && !input.noCommit) throw new Error(`${rec.id}: nenhum commit com "OXE-Quick: ${rec.id}" — commite com o trailer (o hook commit-msg acrescenta) ou feche com --no-commit se nada precisou mudar`);
   // --dry-run: the commits found, the verification it would run; nothing run, nothing written
-  if (input.dryRun) return { ...rec, dry_run: true, commits, closed: null, would_verify: input.verify || null };
+  // --ci: the CI run (or the PR's checks) on this HEAD is the evidence; read-only, so a dry run resolves it too
+  const ci = input.ci ? ciEvidence(root, input.ci, { spawn, ghSpawn: input.ghSpawn }) : null;
+  if (input.dryRun) return { ...rec, dry_run: true, commits, closed: null, would_verify: input.verify || null, ...(ci ? { would_ci: ci } : {}) };
   let verify = null;
   if (input.verify) {
     // OxeSpace 15/11: on Windows `shell: true` is cmd.exe — a POSIX-quoted chain ('…' && …) broke (exit 127,
@@ -235,12 +313,12 @@ function done(root, input = {}) {
       ? spawn(bash, ['-c', input.verify], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 })
       : spawn(input.verify, { cwd: root, encoding: 'utf8', shell: true, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
     const outText = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n');
-    verify = { command: input.verify, exit: r.status, ok: r.status === 0, tail: outText.slice(-12).join('\n') };
+    verify = { command: input.verify, exit: r.status, ok: r.status === 0, tail: outText.slice(-12).join('\n'), ...(ci ? { ci } : {}) };
     if (!verify.ok) {
       write(root, { ...rec, verify, last_failed_verify_at: new Date().toISOString() });
       return { ...rec, verify, closed: false, commits };
     }
-  }
+  } else if (ci) verify = ci;
   const closed = { ...rec, status: 'done', commits, verify, closed_at: new Date().toISOString(), by_close: input.by || null };
   write(root, closed);
   try { fs.unlinkSync(currentFile(root)); } catch { /* */ }
@@ -261,7 +339,7 @@ function markClosed(root, rec, input = {}) {
     const text = fs.readFileSync(quickFile, 'utf8');
     if (new RegExp(`<!--\\s*oxe-quick:\\s*${rec.id}\\b`).test(text) && !/<!--\s*oxe-quick-status:/.test(text)) {
       const nl = text.includes('\r\n') ? '\r\n' : '\n';
-      const verifyLine = rec.verify ? `verificação \`${rec.verify.command}\` ${rec.verify.ok ? 'passou' : `falhou (exit ${rec.verify.exit})`}` : 'sem verificação informada';
+      const verifyLine = rec.verify ? (rec.verify.kind === 'ci' ? verifyText(rec.verify) : `verificação \`${rec.verify.command}\` ${rec.verify.ok ? 'passou' : `falhou (exit ${rec.verify.exit})`}${rec.verify.ci ? ` · ${verifyText(rec.verify.ci)}` : ''}`) : 'sem verificação informada';
       const status = [`<!-- oxe-quick-status: done · ${rec.closed_at} -->`, '', '## Status', '', `Concluído em ${rec.closed_at} · ${rec.commits.length} commit(s) · ${verifyLine}. Próximo: oxe-cc status (com delivery.mode "pr": oxe-cc quick promote --open-pr numa branch, depois CI/merge; local: os commits do quick já são a entrega).`, ''].join(nl);
       fs.writeFileSync(quickFile, `${text.replace(/\s*$/, '')}${nl}${nl}${status}`);
       out.quick_md_closed = true;
@@ -394,7 +472,7 @@ function cardComment(rec, phase) {
   if (phase === 'start') return [`Quick ${rec.id} (OXE)`, '', `Objetivo: ${rec.objective}`, '', `Commits deste quick levam ${trailers(rec).join(' e ')}.`].join('\n');
   return [`Quick ${rec.id} concluído (OXE)`, '', `Objetivo: ${rec.objective}`, '',
     rec.commits.length ? `Commits (${rec.commits.length}):\n${rec.commits.map((c) => `- ${c.sha.slice(0, 9)} ${c.subject}`).join('\n')}` : 'Sem commit: nada precisou mudar.',
-    '', rec.verify ? `Verificação: \`${rec.verify.command}\` → ${rec.verify.ok ? 'passou' : `falhou (exit ${rec.verify.exit})`}` : 'Verificação: não informada (quick done --verify "<comando>")'].join('\n');
+    '', rec.verify ? `Verificação: ${verifyText(rec.verify)}` : 'Verificação: não informada (quick done --verify "<comando>" ou --ci <run|#PR>)'].join('\n');
 }
 
 /**
@@ -558,7 +636,7 @@ function promote(root, input = {}) {
     '',
     `- \`OXE-Quick: ${rec.id}\``,
     ...(rec.key ? [`- \`OXE-Card: ${rec.key}\``] : []),
-    ...(rec.verify ? [`- Verificação: \`${rec.verify.command}\` → ${rec.verify.ok ? 'passou' : `falhou (exit ${rec.verify.exit})`}`] : []),
+    ...(rec.verify ? [`- Verificação: ${verifyText(rec.verify)}`] : []),
     ...(commits.length ? ['', '## Commits', '', ...commits.map((c) => `- \`${String(c.sha).slice(0, 9)}\` ${c.subject}`)] : []),
     // oxespace 29/11: `--body-file` (evidence, run ids, merge notes) goes under the generated part, which stays whole
     ...(input.bodyExtra && String(input.bodyExtra).trim() ? ['', String(input.bodyExtra).trim()] : []),
@@ -613,4 +691,4 @@ function promote(root, input = {}) {
   };
 }
 
-module.exports = { start, done, commit, cancel, promote, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };
+module.exports = { start, done, ciEvidence, parseCiRef, verifyText, commit, cancel, promote, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };

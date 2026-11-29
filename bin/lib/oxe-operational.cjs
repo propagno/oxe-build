@@ -2947,11 +2947,11 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
     ? q.start(projectRoot, { key: resolvedKey, objective: resolvedObjective, by: options.by, replace: options.replace, dryRun: options.dryRun, quickFile: paths.quick || path.join(projectRoot, '.oxe', 'QUICK.md') })
     : action === 'cancel'
       ? q.cancel(projectRoot, { reason: options.reason, evidence: options.evidence, by: options.by, id: options.id, dryRun: options.dryRun })
-      : q.done(projectRoot, { verify: options.verify, noCommit: options.noCommit, by: options.by, id: options.id, dryRun: options.dryRun });
+      : q.done(projectRoot, { verify: options.verify, ci: options.ci, ghSpawn: options.ghSpawn, noCommit: options.noCommit, by: options.by, id: options.id, dryRun: options.dryRun });
   // a dry run writes no local state either (no record, no QUICK.md, no event, no commit) — the G13 rule, locally
   if (action === 'start' && !rec.resumed && !rec.dry_run) appendEvent(projectRoot, activeSession, { type: 'QuickStarted', payload: { id: rec.id, key: rec.key } });
   if (action === 'cancel' && rec.cancelled) appendEvent(projectRoot, activeSession, { type: 'QuickAbandoned', payload: { id: rec.id, key: rec.key, reason: rec.cancel.reason, evidence: rec.cancel.evidence } });
-  if (action === 'done' && rec.closed) appendEvent(projectRoot, activeSession, { type: 'QuickDone', payload: { id: rec.id, key: rec.key, commits: rec.commits.length, verify_ok: rec.verify ? rec.verify.ok : null } });
+  if (action === 'done' && rec.closed) appendEvent(projectRoot, activeSession, { type: 'QuickDone', payload: { id: rec.id, key: rec.key, commits: rec.commits.length, verify_ok: rec.verify ? rec.verify.ok : null, ...(rec.verify && (rec.verify.kind === 'ci' || rec.verify.ci) ? { ci: (rec.verify.ci || rec.verify).url } : {}) } });
   // OXB-C20 #9: --no-alm explicitly disables ALM for fast parallel quick runs (silent null, no warning)
   if (options.noAlm) return { ...rec, alm: null };
   // a card named but no ALM here: say it, never a silent OK (OxeSpace 14/11, OXE-144 in a worktree with no alm block)

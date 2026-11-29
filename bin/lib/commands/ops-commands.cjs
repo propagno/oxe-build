@@ -457,7 +457,7 @@ function createOpsCommandRegistry(deps = {}) {
   oxe-cc quick status | trailers | list [--plain|--json]                                                                  o quick aberto, as linhas de trailer, os quicks do projeto
   oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers
   oxe-cc quick cancel --reason "…" [--evidence <url|caminho>] [--no-alm] [--apply|--dry-run] [--plain|--json]             abandona o quick aberto (nunca "feito"); o card é comentado, não avança
-  oxe-cc quick done [--verify "<comando>"] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]                  fecha: commits com OXE-Quick, verificação rodada pelo CLI
+  oxe-cc quick done [--verify "<comando>"] [--ci <run-id|#PR|url>] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]   fecha: commits com OXE-Quick, verificação rodada pelo CLI ou o CI verde no HEAD da branch
   oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--partial] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY> (Parte de <KEY> com --partial: o merge não fecha o card)
 
   Modos de escrita:
@@ -496,7 +496,7 @@ function createOpsCommandRegistry(deps = {}) {
           else if (a === '--body-file' && argv[i + 1]) o.bodyFile = path.resolve(argv[++i]);
           // promote: a partial delivery — the PR says "Parte de <KEY>" and the merge does not close the card
           else if (a === '--partial' || a === '--refs' || a === '--keep-open') o.partial = true;
-          else if (['--by', '--verify', '--id', '--key', '--objective', '--reason', '--evidence', '--base', '--title'].includes(a) && argv[i + 1] != null) o[a.slice(2)] = String(argv[++i]);
+          else if (['--by', '--verify', '--ci', '--id', '--key', '--objective', '--reason', '--evidence', '--base', '--title'].includes(a) && argv[i + 1] != null) o[a.slice(2)] = String(argv[++i]);
           else if (!a.startsWith('-')) positional.push(a);
           else { console.error(`${red}Opção desconhecida:${reset} ${a}`); process.exitCode = 1; return; }
         }
@@ -551,9 +551,10 @@ function createOpsCommandRegistry(deps = {}) {
             console.log(out.dry_run ? `  ${yellow}(simulação)${reset} abandonaria ${out.id} — ${out.cancel.reason}` : `  ${green}✓${reset} ${out.id} abandonado (não conta como feito) · ${out.commits.length} commit(s) · ${out.cancel.reason}${out.cancel.evidence ? ` · evidência: ${out.cancel.evidence}` : ''}`);
             almLine(out.alm);
           } else if (action === 'done') {
-            if (out.dry_run) { console.log(`  ${yellow}(simulação)${reset} fecharia ${out.id} com ${out.commits.length} commit(s)${out.would_verify ? ` depois de rodar: ${out.would_verify}` : ''}; nada rodado nem gravado`); return; }
+            if (out.dry_run) { console.log(`  ${yellow}(simulação)${reset} fecharia ${out.id} com ${out.commits.length} commit(s)${out.would_verify ? ` depois de rodar: ${out.would_verify}` : ''}${out.would_ci ? ` · CI verde: ${out.would_ci.url} em ${out.would_ci.head.slice(0, 7)}` : ''}; nada rodado nem gravado`); return; }
             if (out.closed === false) { console.log(`  ${red}✗${reset} ${out.id}: a verificação falhou (exit ${out.verify.exit}); o quick continua aberto\n${out.verify.tail.split('\n').map((l) => `      ${l}`).join('\n')}`); process.exitCode = 1; return; }
-            console.log(`  ${green}✓${reset} ${out.id} concluído · ${out.commits.length} commit(s)${out.verify ? ` · verificação ${out.verify.ok ? 'passou' : 'falhou'}` : ' · sem verificação informada'}`);
+            const ciEv = out.verify && (out.verify.kind === 'ci' ? out.verify : out.verify.ci);
+            console.log(`  ${green}✓${reset} ${out.id}${out.key ? ` (${out.key})` : ''} concluído · ${out.commits.length} commit(s)${out.verify && out.verify.command ? ` · verificação ${out.verify.ok ? 'passou' : 'falhou'}` : ''}${ciEv ? ` · verificado pelo CI: ${ciEv.url} em ${String(ciEv.head).slice(0, 7)} (${ciEv.jobs} job(s))` : ''}${!out.verify ? ' · sem verificação informada' : ''}`);
             almLine(out.alm);
             try {
               const nx = oxeHealth.buildHealthReport(o.dir).next;
