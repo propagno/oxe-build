@@ -117,3 +117,21 @@ describe('quick commit — a mensagem de outro card é recusada', () => {
     assert.ok(quick.commit(dir, { message: 'chore: sem chave no assunto', all: true }).sha);
   });
 });
+
+// oxespace-00, 29/11 (lane O): partial deliveries swapped "Fecha" for "Refs" by hand after every promote.
+describe('quick promote --partial', () => {
+  it('o corpo diz "Parte de <KEY>", e o alm pr-merged lê como parcial (não fecha o card) mesmo com o trailer OXE-Card', () => {
+    const dir = repo();
+    git(dir, 'switch', '-q', '-c', 'feat');
+    quick.start(dir, { key: 'OXE-551', objective: 'primeira parte da entrega' });
+    fs.writeFileSync(path.join(dir, 'p.txt'), 'p\n');
+    const c = quick.commit(dir, { message: 'feat: parte 1 (OXE-551)', all: true });
+    const out = quick.promote(dir, { dryRun: true, openPr: true, base: 'main', partial: true, fetch: false });
+    assert.ok(out.body.startsWith('Parte de OXE-551'), out.body.slice(0, 40));
+    assert.ok(!/Fecha OXE-551/.test(out.body));
+    const prs = require(path.join(__dirname, '..', 'bin', 'lib', 'oxe-alm-prs.cjs'));
+    const m = prs.prMarkers(['feat: parte 1 (OXE-551)', out.body, c.message], { provider: 'jira', p: { project: 'OXE' } });
+    assert.ok(m.partial.includes('OXE-551') && !m.closes.includes('OXE-551'), JSON.stringify(m));
+    assert.ok(quick.promote(dir, { dryRun: true, openPr: true, base: 'main', fetch: false }).body.startsWith('Fecha OXE-551'), 'sem a flag continua Fecha');
+  });
+});

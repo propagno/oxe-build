@@ -51,7 +51,8 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
   - `alm comment` converte Markdown em ADF (negrito, código, listas, blocos ```);
   - `alm intake --apply` roda o lint do arquivo de spec e recusa quando ele falha (`--force-lint` cria mesmo assim); um texto livre, como um estudo, segue aceito;
   - `alm search "<texto ou JQL>"`, só leitura, para procurar duplicata antes de um intake;
-  - `quick promote --body-file` acrescenta texto sob o corpo gerado do PR.
+  - `quick promote --body-file` acrescenta texto sob o corpo gerado do PR;
+  - `quick promote --partial` (ou `--refs`, `--keep-open`) abre o PR com "Parte de <KEY>" em vez de "Fecha <KEY>": numa entrega parcial, o merge não fecha o card.
 - **Docs:**
   - o QUICKSTART segue a trilha principal (sem o legado `/oxe-scan`, com `/oxe-ship`);
   - o README lista o profile `lean`;

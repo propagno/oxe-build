@@ -2888,6 +2888,7 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
       dryRun: Boolean(options.dryRun),
       force: Boolean(options.force),
       title: options.title || null,
+      partial: Boolean(options.partial),
       bodyExtra: options.bodyFile ? fs.readFileSync(options.bodyFile, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim() : (options.bodyExtra || null),
       spawn: options.spawn,
     });

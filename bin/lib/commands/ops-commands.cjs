@@ -458,7 +458,7 @@ function createOpsCommandRegistry(deps = {}) {
   oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers
   oxe-cc quick cancel --reason "…" [--evidence <url|caminho>] [--no-alm] [--apply|--dry-run] [--plain|--json]             abandona o quick aberto (nunca "feito"); o card é comentado, não avança
   oxe-cc quick done [--verify "<comando>"] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]                  fecha: commits com OXE-Quick, verificação rodada pelo CLI
-  oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY>
+  oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--partial] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY> (Parte de <KEY> com --partial: o merge não fecha o card)
 
   Modos de escrita:
     --dry-run       simula sem gravar nem localmente (.oxe/quick/ e QUICK.md ficam intactos; commits sem origem falham no hook commit-msg).
@@ -494,6 +494,8 @@ function createOpsCommandRegistry(deps = {}) {
           else if (a === '--from-card' && argv[i + 1]) o.fromCard = String(argv[++i]);
           // promote: Markdown appended to the generated PR body (evidence, run ids, merge notes), read as UTF-8
           else if (a === '--body-file' && argv[i + 1]) o.bodyFile = path.resolve(argv[++i]);
+          // promote: a partial delivery — the PR says "Parte de <KEY>" and the merge does not close the card
+          else if (a === '--partial' || a === '--refs' || a === '--keep-open') o.partial = true;
           else if (['--by', '--verify', '--id', '--key', '--objective', '--reason', '--evidence', '--base', '--title'].includes(a) && argv[i + 1] != null) o[a.slice(2)] = String(argv[++i]);
           else if (!a.startsWith('-')) positional.push(a);
           else { console.error(`${red}Opção desconhecida:${reset} ${a}`); process.exitCode = 1; return; }

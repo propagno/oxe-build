@@ -535,7 +535,9 @@ function promote(root, input = {}) {
   }
   const title = prTitleOf(rec, commits, input.title);
   const bodyLines = [
-    ...(rec.key ? [`Fecha ${rec.key}`, ''] : []),
+    // oxespace 29/11 (lane O): a partial delivery keeps the card open — "Parte de <KEY>" is what alm pr-merged reads as
+    // partial (it only comments the PR link, even with the OXE-Card trailer), instead of "Fecha <KEY>"
+    ...(rec.key ? [`${input.partial ? 'Parte de' : 'Fecha'} ${rec.key}`, ''] : []),
     '## Objetivo',
     '',
     rec.objective,
