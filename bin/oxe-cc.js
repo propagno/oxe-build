@@ -2096,6 +2096,14 @@ function runInstall(opts) {
       if (withCopilot) installOxeCopilotCliSkills(cCmd, cpHome, copyOpts, idePathRewrite);
       copyDir(cCmd, clDest, copyOpts, idePathRewrite);
       if (withCopilot) copyDir(cCmd, cpCmdDest, copyOpts, idePathRewrite);
+      // 1.23.1: approvals belong to a person — the narrow PreToolUse hook blocks the agent's own spec approve /
+      // signoff / --accept-*; what the person runs (or `!` in Claude Code) never passes through it.
+      if (opts.ideLocal && !opts.dryRun) {
+        try {
+          const g = require('./lib/oxe-guard.cjs').ensureApprovalGuard(target);
+          if (g.changed) console.log(`  ${c ? green : ''}✓${c ? reset : ''} ${c ? dim : ''}aprovações só pela pessoa: hook PreToolUse em${c ? reset : ''} ${c ? cyan : ''}${g.file}${c ? reset : ''}`);
+        } catch { /* opcional */ }
+      }
       if (fs.existsSync(canonicalAgents)) {
         oxeAgentInstall.installCanonicalAgentMarkdowns(
           canonicalAgents,
@@ -7055,6 +7063,13 @@ async function main() {
       fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
       fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
     }
+    // 1.23.1: the narrow approvals hook (G33: never by default here — `install --claude --ide-local` puts it, or
+    // `--approval-guard`; the full guards already carry the rule); uninstall removes it
+    let approvalGuard = null;
+    if (sub === 'uninstall' || argv.includes('--approval-guard')) {
+      try { approvalGuard = require('./lib/oxe-guard.cjs').ensureApprovalGuard(dir, { remove: sub === 'uninstall' }); } catch { approvalGuard = null; }
+    }
+    if (approvalGuard && approvalGuard.changed && sub === 'install') console.log(`  ${green}✓${reset} aprovações só pela pessoa: hook PreToolUse (spec approve, signoff, decision confirm, --accept-*) em ${approvalGuard.file}`);
     const hooks = [];
     if (wantGit) {
       try { if (require('./lib/oxe-integration-checks.cjs').installPrePushHook(dir, __filename).installed) hooks.push('pre-push'); } catch { /* opcional fora de git */ }
