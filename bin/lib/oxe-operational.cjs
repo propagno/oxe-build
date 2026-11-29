@@ -11594,12 +11594,7 @@ function runtimeProgramClose(projectRoot, activeSession, options = {}) {
   }
   // OXB-123: edges marked prova_extra and prohibitions at level julgamento need explicit evidence (a sign-off naming them).
   try {
-    const specN = readTextIfExists(paths.spec) || '';
-    const evid = readNdjsonQuiet(path.join(paths.programDir, 'signoffs.ndjson')).filter((s) => s && s.phase === phase.id && s.evidence).flatMap((s) => s.criteria || []);
-    const phaseCrit = new Set(phase.acceptance || []);
-    const lib123 = require('./oxe-spec-probe.cjs');
-    const relevant = new Set([...lib123.readEdges(specN), ...lib123.readProhibitions(specN)].filter((x) => !phaseCrit.size || phaseCrit.has(x.criterion)).map((x) => x.id));
-    for (const id of lib123.needsHuman(specN, evid).filter((x) => relevant.has(x))) closeGates.reasons.push(`needs_human: ${id} pede evidência explícita (oxe-cc runtime signoff --phase ${phase.id} --criteria ${id} --by <papel> --evidence …) — nunca passa sozinho`);
+    for (const id of pendingHumanEvidence(projectRoot, activeSession, phase)) closeGates.reasons.push(`needs_human: ${id} pede evidência explícita (oxe-cc runtime signoff --phase ${phase.id} --criteria ${id} --by <papel> --evidence …) — nunca passa sozinho`);
   } catch { /* auxiliar */ }
   // OXB-137: open findings whose table severity blocks (close.block_on, default critical + high on a standing criterion).
   try {
@@ -12747,6 +12742,47 @@ function summarizeEvents(events) {
   };
 }
 
+/**
+ * 1.23.1: the run state keeps a check's output only as a tail. The full output is in the evidence store
+ * (`evidence.ndjson`, referenced by `evidence_refs`). The bench of 29/11/2026 found each phase's run JSON at
+ * 134–248 KB, growing with every regression check, with each output stored twice (here and in
+ * `verification_results[].summary`).
+ */
+const RUN_OUTPUT_TAIL_PASS = 1024;
+const RUN_OUTPUT_TAIL_FAIL = 16 * 1024;
+function tailText(text, max) {
+  const s = String(text == null ? '' : text);
+  return s.length <= max ? s : `…[${s.length - max} caracteres no evidence.ndjson]…
+${s.slice(s.length - max)}`;
+}
+/**
+ * OXB-123 + 1.23.1: the SPEC's edges (prova_extra) and prohibitions (julgamento) of this phase that still lack a
+ * sign-off with evidence. The close blocks on them; the status shows them as the next step (bench 29/11/2026: the
+ * status kept suggesting `program close`, which kept failing on N13–N15).
+ */
+function pendingHumanEvidence(projectRoot, activeSession, phase) {
+  if (!phase || !phase.id) return [];
+  const paths = resolveRuntimeArtifactPaths(projectRoot, activeSession);
+  const specN = readTextIfExists(paths.spec) || '';
+  if (!specN) return [];
+  const programDir = paths.programDir || path.join(projectRoot, '.oxe', 'program');
+  const evid = readNdjsonQuiet(path.join(programDir, 'signoffs.ndjson')).filter((s) => s && s.phase === phase.id && s.evidence).flatMap((s) => s.criteria || []);
+  const phaseCrit = new Set(phase.acceptance || []);
+  const lib123 = require('./oxe-spec-probe.cjs');
+  const relevant = new Set([...lib123.readEdges(specN), ...lib123.readProhibitions(specN)].filter((x) => !phaseCrit.size || phaseCrit.has(x.criterion)).map((x) => x.id));
+  return lib123.needsHuman(specN, evid).filter((x) => relevant.has(x));
+}
+
+function compactCheckResult(c) {
+  if (!c || typeof c !== 'object') return c;
+  const max = c.status === 'pass' || c.status === 'skip' ? RUN_OUTPUT_TAIL_PASS : RUN_OUTPUT_TAIL_FAIL;
+  return { ...c, ...(c.stdout != null ? { stdout: tailText(c.stdout, max) } : {}), ...(c.stderr != null ? { stderr: tailText(c.stderr, max) } : {}) };
+}
+function compactVerificationResult(r) {
+  if (!r || typeof r !== 'object' || r.summary == null) return r;
+  return { ...r, summary: tailText(r.summary, r.status === 'pass' ? 400 : 4000) };
+}
+
 function writeRunState(projectRoot, activeSession, runState = {}) {
   const p = operationalPaths(projectRoot, activeSession);
   const runId = String(runState.run_id || makeRunId());
@@ -12788,8 +12824,8 @@ function writeRunState(projectRoot, activeSession, runState = {}) {
     verification_suite: runState.verification_suite && typeof runState.verification_suite === 'object'
       ? runState.verification_suite
       : null,
-    verification_results: Array.isArray(runState.verification_results) ? runState.verification_results : [],
-    verification_check_results: Array.isArray(runState.verification_check_results) ? runState.verification_check_results : [],
+    verification_results: Array.isArray(runState.verification_results) ? runState.verification_results.map(compactVerificationResult) : [],
+    verification_check_results: Array.isArray(runState.verification_check_results) ? runState.verification_check_results.map(compactCheckResult) : [],
     verification_manifest: runState.verification_manifest && typeof runState.verification_manifest === 'object'
       ? runState.verification_manifest
       : null,
@@ -13645,6 +13681,9 @@ module.exports = {
   looksLikeFilePath,
   summarizeEvents,
   writeRunState,
+  pendingHumanEvidence,
+  compactCheckResult,
+  compactVerificationResult,
   readRunState,
   markRunLive,
   sweepCheckpointWorkspaces,

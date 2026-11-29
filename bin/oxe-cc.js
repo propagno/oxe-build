@@ -4945,7 +4945,12 @@ async function runRuntime(opts) {
         let fullReportRel = null;
         try {
           fs.mkdirSync(path.dirname(fullReportAbs), { recursive: true });
-          fs.writeFileSync(fullReportAbs, `${JSON.stringify(verified, null, 2)}\n`, 'utf8');
+          // 1.23.1: one line, and a passing check's output only as a tail (the whole output is in evidence.ndjson);
+          // the bench of 29/11/2026 found this dump at 720 KB for one phase
+          const rep = verified.report && typeof verified.report === 'object'
+            ? { ...verified.report, check_results: (verified.report.check_results || []).map(oxeOperational.compactCheckResult), verification_results: (verified.report.verification_results || []).map(oxeOperational.compactVerificationResult) }
+            : verified.report;
+          fs.writeFileSync(fullReportAbs, `${JSON.stringify({ ...verified, report: rep })}\n`, 'utf8');
           fullReportRel = path.relative(opts.dir, fullReportAbs).replace(/\\/g, '/');
         } catch { /* best-effort full dump */ }
         if (opts.full && !opts.summaryFlag) {
