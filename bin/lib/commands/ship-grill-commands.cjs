@@ -20,6 +20,18 @@ function createShipGrillCommandRegistry(deps = {}) {
     oxeOperational,
   } = deps;
 
+  // 1.23.1: what `ship status` adds about the train — the ejected PRs and the stack (never fails the status)
+  function trainExtras(dir, prs, o) {
+    try {
+      const x = require('../oxe-ship-queue.cjs').statusExtras(dir, prs, { refresh: o.refresh });
+      return { train_ejected: x.ejected, pr_stack: x.stack };
+    } catch { return { train_ejected: [], pr_stack: [] }; }
+  }
+  function printTrainExtras(out) {
+    for (const e of out.train_ejected || []) console.log(`  ${yellow}!${reset} #${e.pr} ejetado pelo trem${e.reason ? `: ${e.reason}` : ''} — oxe-cc ship requeue ${e.pr}`);
+    for (const s of out.pr_stack || []) console.log(`  ${dim}pilha:${reset} #${s.pr} ${s.waiting ? `espera #${s.after}${s.base_state ? ` (${s.base_state.toLowerCase()})` : ''}` : `livre (#${s.after} mergeado)`}`);
+  }
+
   async function dispatchShipGrill(command, argv) {
     // G11: oxe-cc ship check-origin [<#PR>|<range>] — every commit names its origin (OXE-Task / OXE-Quick) or is exempt
     if (command === 'ship' && argv[0] === 'check-origin') {
@@ -127,6 +139,67 @@ function createShipGrillCommandRegistry(deps = {}) {
       return;
     }
 
+    // 1.23.1 (OxeSpace 29/11): the merge train from the PR side — queue, requeue after an eject, stacked PRs
+    if (command === 'ship' && ['queue', 'requeue', 'stack'].includes(argv[0])) {
+      const sub = argv[0];
+      if (argv.includes('--help') || argv.includes('-h')) {
+        console.log(`
+  oxe-cc ship queue <pr> [--after <pr-base>] [--apply]   CI verde no head → pr:ready → rótulo da fila → acorda o trem
+  oxe-cc ship requeue <pr> [--apply]                     depois de ejetado: ff da branch local (sem force), CI no head novo, pr:ready e fila
+  oxe-cc ship stack [list] · stack <pr> --after <pr-base> · stack <pr> --drop
+                                                         PRs empilhados (no repositório: todas as worktrees); a fila espera o merge da base
+  Sem --apply: só o plano. Config: ship.merge_train (queue_label, ready_label, ready_cmd, wake_cmd, workflow, merge_pattern).
+`);
+        return;
+      }
+      const o = { dir: process.cwd(), json: false };
+      for (let i = 1; i < argv.length; i += 1) {
+        const a = argv[i];
+        if (a === '--json') o.json = true;
+        else if (a === '--apply') o.apply = true;
+        else if (a === '--dry-run') o.dryRun = true;
+        else if (a === '--drop') o.drop = true;
+        else if (a === '--after' && argv[i + 1]) o.after = String(argv[++i]).replace(/^#/, '');
+        else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
+        else if (/^#?\d+$/.test(a) && !o.pr) o.pr = a.replace(/^#/, '');
+        else if (a === 'list' && sub === 'stack') o.list = true;
+        else { console.error(`${red}Opção desconhecida:${reset} ${a} (oxe-cc ship ${sub} --help)`); process.exitCode = 1; return; }
+      }
+      if (o.dryRun) o.apply = false;
+      const q = require('../oxe-ship-queue.cjs');
+      try {
+        if (sub === 'stack') {
+          if (o.pr && (o.after || o.drop)) {
+            const out = o.drop ? q.dropStack(o.dir, o.pr) : q.recordStack(o.dir, o.pr, o.after);
+            if (o.json) { console.log(JSON.stringify({ oxePrStackSchema: 1, ...out }, null, 2)); return; }
+            console.log(o.drop ? `  ${out.removed ? `${green}✓${reset} #${out.pr} não espera mais nenhuma base` : `#${out.pr} não estava empilhado`}` : `  ${green}✓${reset} #${out.pr} espera #${out.after} · ${dim}${out.file}${reset}`);
+            return;
+          }
+          if (o.pr && !o.list) { console.error(`${red}Uso:${reset} oxe-cc ship stack <pr> --after <pr-base> | --drop`); process.exitCode = 1; return; }
+          const rows = q.stackStatus(o.dir, {});
+          if (o.json) { console.log(JSON.stringify({ oxePrStackSchema: 1, stack: rows, file: q.stackFile(o.dir) }, null, 2)); return; }
+          if (!rows.length) console.log('  nenhum PR empilhado');
+          for (const r of rows) console.log(`  #${r.pr} ${r.waiting ? `espera #${r.after}${r.base_state ? ` (${r.base_state.toLowerCase()})` : ''}` : `${green}livre${reset}: #${r.after} já mergeado`}`);
+          return;
+        }
+        if (!o.pr) { console.error(`${red}Uso:${reset} oxe-cc ship ${sub} <pr>${sub === 'queue' ? ' [--after <pr-base>]' : ''} [--apply]`); process.exitCode = 1; return; }
+        const out = sub === 'queue' ? q.queue(o.dir, o.pr, o) : q.requeue(o.dir, o.pr, o);
+        if (o.json) { console.log(JSON.stringify({ oxeShipQueueSchema: 1, ...out }, null, 2)); if (!out.ok) process.exitCode = 1; return; }
+        if (out.stacked) console.log(`  ${green}✓${reset} #${out.stacked.pr} espera #${out.stacked.after} (registrado)`);
+        if (sub === 'requeue' && out.branch_state && out.branch_state.state === 'ejected') console.log(`  ejetado pelo trem${out.reason ? `: ${out.reason}` : ''} · o trem empurrou ${out.branch_state.merges.join('; ')}`);
+        if (out.ci && out.ci.ok) console.log(`  ${green}✓${reset} CI verde no head ${String(out.ci.head || '').slice(0, 12)} (${out.ci.passed} check(s))`);
+        for (const s of out.steps) {
+          const mark = s.skipped || (s.skip && out.dry_run) ? `${dim}·${reset}` : s.ok === true ? `${green}✓${reset}` : s.ok === false ? `${red}✗${reset}` : `${yellow}(simulação)${reset}`;
+          console.log(`  ${mark} ${s.step.padEnd(7)} ${s.skip ? s.skip : s.display}${s.error ? ` — ${red}${s.error}${reset}` : ''}`);
+        }
+        if (out.refused) { console.log(`  ${red}✗${reset} ${out.refused.message}`); process.exitCode = 1; return; }
+        if (out.dry_run) console.log(`  ${dim}[ensaio] nada foi feito — --apply executa os passos acima, um por vez${reset}`);
+        else if (!out.ok) process.exitCode = 1;
+        else console.log(`  ${green}✓${reset} #${out.pr} ${sub === 'requeue' ? 'reenfileirado' : 'na fila'}`);
+      } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }
+      return;
+    }
+
     if (command === 'ship' && (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help')) {
       console.log(`
   oxe-cc ship status [--offline]                         a entrega da fase: PRs promovidos, CI, deploys, próximo passo
@@ -136,9 +209,13 @@ function createShipGrillCommandRegistry(deps = {}) {
                                                          falhas conhecidas do REPOSITÓRIO (todas as worktrees); expiram no merge do PR do conserto
   oxe-cc ship check-origin [<#PR>|<a..b>] [--json]       todo commit tem origem (OXE-Task / OXE-Quick) ou isenção de origin.exempt
   oxe-cc ship commit-msg <arquivo>                       o hook commit-msg (instalado pelo oxe-cc guards install)
+  oxe-cc ship queue <pr> [--after <pr-base>] [--apply]   CI verde no head → pr:ready → rótulo da fila → acorda o trem (sem --apply: o plano)
+  oxe-cc ship requeue <pr> [--apply]                     PR ejetado: ff da branch local (sem force), CI no head novo, pr:ready e fila de novo
+  oxe-cc ship stack [list] · stack <pr> --after <pr-base> · stack <pr> --drop
+                                                         PRs empilhados: a fila espera o merge da base
 
   O veredito: verde · rodando · falha conhecida (rerun: gh run rerun <id> --failed) · VERMELHO (falha nova) · sem leitura.
-  Workflow: /oxe-ship. Config: ship.train_labels (padrão na-fila, no-batch, fix-main).
+  Workflow: /oxe-ship. Config: ship.train_labels (padrão na-fila, no-batch, fix-main) · ship.merge_train.
 `);
       return;
     }
@@ -164,6 +241,7 @@ function createShipGrillCommandRegistry(deps = {}) {
       if (o.pr || o.card || o.repo) {
         try {
           const out = oxeOperational.runtimeShipPr(o.dir, null, o);
+          Object.assign(out, trainExtras(o.dir, out.prs.map((p) => p.pr), o));
           if (o.json) { console.log(JSON.stringify({ oxeShipPrSchema: 1, ...out }, null, 2)); if (out.prs.some((p) => p.ci && p.ci.state === 'regression')) process.exitCode = 1; return; }
           const V = { green: `${green}verde${reset}`, pending: `${yellow}rodando${reset}`, known_flake: `${yellow}falha conhecida${reset}`, regression: `${red}VERMELHO${reset}`, unknown: 'sem leitura' };
           const what = out.selector.pr ? `PR #${out.selector.pr}` : out.selector.card ? `PRs do ${out.selector.card}` : 'PRs abertos do repositório';
@@ -176,12 +254,14 @@ function createShipGrillCommandRegistry(deps = {}) {
             if (p.ci && p.ci.state === 'regression') console.log(`      ${dim}leia o log: gh run view <id> --log-failed; se for flake já acompanhado: oxe-cc ship known-failure add "<teste>" --item <KEY> --pr <n do conserto>${reset}`);
           }
           for (const c of out.comments || []) console.log(c.error ? `  ${red}✗${reset} #${c.pr}: ${c.error}` : c.planned ? `  ${yellow}(simulação)${reset} comentaria o veredito em #${c.pr}; para gravar: --comment --apply` : `  ${green}✓${reset} veredito ${c.updated ? 'atualizado' : 'comentado'} em #${c.pr}`);
+          printTrainExtras(out);
           if (out.prs.some((p) => p.ci && p.ci.state === 'regression')) process.exitCode = 1;
         } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }
         return;
       }
       try {
         const out = oxeOperational.runtimeDeliveryStatus(o.dir, null, o);
+        Object.assign(out, trainExtras(o.dir, out.prs.filter((p) => !p.merged).map((p) => p.pr), o));
         if (o.json) { console.log(JSON.stringify({ oxeShipSchema: 1, ...out }, null, 2)); return; }
         console.log(`  Entrega: ${out.mode === 'pr' ? `por PR${out.deploy_env ? ` · deploy em ${out.deploy_env}` : ''}` : 'local (commit do close)'}${out.phase ? ` · fase ${out.phase.id} (${out.phase.status})` : ''}`);
         for (const p of out.prs) {
@@ -191,6 +271,7 @@ function createShipGrillCommandRegistry(deps = {}) {
           if (p.ci && p.ci.state === 'regression') console.log(`      ${red}falha nova${reset} em ${p.ci.failed.map((f) => f.checks.join(', ')).join(' | ')} — leia o log (gh run view <id> --log-failed); se for flake já acompanhado: oxe-cc ship known-failure add "<teste>" --item <chave>`);
         }
         for (const d of out.deploys) console.log(`  ${d.ok ? `${green}✓${reset}` : `${red}✗${reset}`} deploy ${d.env} ${d.version || ''}`);
+        printTrainExtras(out);
         if (!out.prs.length && out.mode === 'pr') console.log('  nenhum PR aberto nesta fase ainda');
         if (out.next) console.log(`  Próximo passo: ${out.next.cursorCmd} — ${out.next.reason}`);
       } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }

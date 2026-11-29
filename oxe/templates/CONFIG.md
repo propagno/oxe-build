@@ -179,8 +179,27 @@ Os checks pesados (e2e, build empacotado, Android) rodam no CI do repositório n
 ## Entrega e CI (`ship`)
 
 ```json
-"ship": { "train_labels": ["na-fila", "no-batch", "fix-main"] }
+"ship": {
+  "train_labels": ["na-fila", "no-batch", "fix-main"],
+  "merge_train": {
+    "queue_label": "na-fila",
+    "ready_label": "pr:ready",
+    "ready_cmd": "node scripts/pr-ready.mjs {pr}",
+    "wake_cmd": null,
+    "workflow": "merge-train.yml",
+    "merge_pattern": "^Merge branch 'main' into "
+  }
+}
 ```
+
+- **`ship.merge_train`** é usado por `oxe-cc ship queue | requeue | stack`. Sem `--apply`, os comandos só mostram o plano. Todas as chaves são opcionais:
+  - `queue_label`: o rótulo que põe o PR na fila. Sem ele, vale o primeiro de `train_labels` e, sem esse, `na-fila`.
+  - `ready_label`: o rótulo de pronto, usado quando não há `ready_cmd` nem `scripts/pr-ready.mjs`. O padrão é `pr:ready`.
+  - `ready_cmd`: o comando que marca o pr:ready. `{pr}` vira o número do PR; sem `{pr}`, o número vai no fim. Sem `ready_cmd`, roda `scripts/pr-ready.mjs <pr>` se o arquivo existir.
+  - `wake_cmd` ou `workflow`: como acordar o trem (`gh workflow run <workflow>`). Sem nenhum dos dois, não há passo de acordar.
+  - `merge_pattern`: a regex do assunto do merge que o trem empurra ao ejetar. O padrão é `Merge branch '<base>' into `.
+- O pr:ready e o rótulo da fila nunca vão na mesma chamada do `gh`.
+- A pilha de PRs (`ship stack <pr> --after <base>`) fica em `<git common dir>/oxe/pr-stack.json`, que todas as worktrees do clone veem. Fora de git, fica em `.oxe/program/pr-stack.json`.
 
 - `oxe-cc ship status --pr <n> | --card <KEY> | --repo` mostra o veredito de CI de um PR (de fase ou não), dos PRs que citam o card no título, na descrição ou no branch, ou de todos os PRs abertos, com os rótulos do trem (`train_labels`). Os vereditos: verde, rodando, falha conhecida (com o `gh run rerun <id> --failed`), VERMELHO (falha nova), sem leitura.
 - `--comment --apply` põe o veredito no PR, num comentário "CI (OXE)" atualizado no lugar. É lá que o trem, a CI e as pessoas leem; um arquivo local nunca chega a eles.
