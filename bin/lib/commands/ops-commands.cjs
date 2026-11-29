@@ -571,13 +571,15 @@ function createOpsCommandRegistry(deps = {}) {
             if (out.dry_run) { console.log(`  ${yellow}(simulação)${reset} fecharia ${out.id} com ${out.commits.length} commit(s)${out.would_verify ? ` depois de rodar: ${out.would_verify}` : ''}${out.would_ci ? ` · CI verde: ${out.would_ci.url} em ${out.would_ci.head.slice(0, 7)}` : ''}; nada rodado nem gravado`); return; }
             if (out.closed === false) { console.log(`  ${red}✗${reset} ${out.id}: a verificação falhou (exit ${out.verify.exit}); o quick continua aberto\n${out.verify.tail.split('\n').map((l) => `      ${l}`).join('\n')}`); process.exitCode = 1; return; }
             const ciEv = out.verify && (out.verify.kind === 'ci' ? out.verify : out.verify.ci);
-            console.log(`  ${green}✓${reset} ${out.id}${out.key ? ` (${out.key})` : ''} concluído · ${out.commits.length} commit(s)${out.verify && out.verify.command ? ` · verificação ${out.verify.ok ? 'passou' : 'falhou'}` : ''}${ciEv ? ` · verificado pelo CI: ${ciEv.url} em ${String(ciEv.head).slice(0, 7)} (${ciEv.jobs} job(s))` : ''}${!out.verify ? ' · sem verificação informada' : ''}`);
             if (out.stack_left) console.log(`  ${dim}ainda abertos no stack: ${out.stack_left.map((r) => r.key || r.id).join(', ')}${reset}`);
             almLine(out.alm);
+            // oxespace 29/11: the result is the LAST line (scripts read tail -1), and the init-oxe hint is skipped in a
+            // worktree that has no .oxe/ state of its own (it inherits the main worktree's) — it is not a next step there
             try {
               const nx = oxeHealth.buildHealthReport(o.dir).next;
-              if (nx && nx.cursorCmd) console.log(`  ${dim}Próximo: ${nx.cursorCmd} — ${nx.reason}${reset}`);
+              if (nx && nx.cursorCmd && !/init-oxe/.test(nx.cursorCmd)) console.log(`  ${dim}Próximo: ${nx.cursorCmd} — ${nx.reason}${reset}`);
             } catch { /* auxiliar */ }
+            console.log(`  ${green}✓${reset} ${out.id}${out.key ? ` (${out.key})` : ''} concluído · ${out.commits.length} commit(s)${out.verify && out.verify.command ? ` · verificação ${out.verify.ok ? 'passou' : 'falhou'}` : ''}${ciEv ? ` · verificado pelo CI: ${ciEv.url} em ${String(ciEv.head).slice(0, 7)} (${ciEv.jobs} job(s))` : ''}${!out.verify ? ' · sem verificação informada' : ''}`);
           } else if (action === 'promote') {
             for (const w of out.warnings || []) console.log(`  ${yellow}!${reset} ${w}`);
             for (const n of out.notes || []) console.log(`  ${dim}nota: ${n}${reset}`);

@@ -150,3 +150,22 @@ describe('quick.commit_trailers', () => {
     assert.match(r.message, /Co-Authored-By/);
   });
 });
+
+// oxespace 29/11: in a lane worktree without .oxe/STATE.md the last line of `quick done` was the init-oxe hint, so a
+// script reading tail -1 could not tell success from failure.
+describe('quick done — o resultado é a última linha', () => {
+  it('sem STATE.md, a última linha é o "concluído" e não aparece a dica de init-oxe', () => {
+    const dir = repo();
+    const CLI = path.join(__dirname, '..', 'bin', 'oxe-cc.js');
+    const env = { ...process.env, OXE_NO_PROMPT: '1', OXE_PLAIN: '1' };
+    const run = (...args) => spawnSync(process.execPath, [CLI, ...args, '--dir', dir], { cwd: dir, encoding: 'utf8', env });
+    assert.equal(run('quick', 'OXE-700', 'fechar pela CLI e ler a última linha').status, 0);
+    fs.writeFileSync(path.join(dir, 'z.txt'), 'z\n');
+    assert.equal(run('quick', 'commit', '-m', 'fix: z (OXE-700)', '--all').status, 0);
+    const done = run('quick', 'done');
+    assert.equal(done.status, 0, done.stderr);
+    const lines = done.stdout.trim().split(/\r?\n/);
+    assert.match(lines.at(-1), /OXE-700\) concluído/);
+    assert.doesNotMatch(done.stdout, /init-oxe/);
+  });
+});
