@@ -68,3 +68,21 @@ describe('alm — herda o bloco "alm" da worktree principal, como o quick', () =
     assert.equal(local.alm_from, undefined);
   });
 });
+
+// oxespace-00, 29/11 (lane L): `alm comment --text-file <md>` posted the Markdown raw (backticks literal in Jira).
+describe('alm comment — Markdown vira ADF', () => {
+  it('**negrito**, `código`, listas e blocos ``` chegam como marcas e nós ADF', async () => {
+    const { lane } = mainWithLane();
+    const calls = [];
+    const http = async (method, url, headers, body) => { calls.push({ method, url, body }); return { status: 201, json: {} }; };
+    const md = ['Causa: **regex** em `oxe-quick.cjs:317`', '', '- item um', '- item dois', '', '```js', 'const a = 1;', '```'].join('\n');
+    await op.runtimeAlm(lane, null, { action: 'comment', ref: 'OXE-513', text: md, apply: true, http, env, sleep: async () => {} });
+    const doc = calls.find((c) => c.method === 'POST').body.body;
+    const p = doc.content[0].content;
+    assert.ok(p.some((n) => n.text === 'regex' && n.marks[0].type === 'strong'));
+    assert.ok(p.some((n) => n.text === 'oxe-quick.cjs:317' && n.marks[0].type === 'code'));
+    assert.ok(!JSON.stringify(doc).includes('`'), 'sem crase literal');
+    assert.equal(doc.content[1].type, 'bulletList');
+    assert.deepEqual(doc.content[2], { type: 'codeBlock', attrs: { language: 'js' }, content: [{ type: 'text', text: 'const a = 1;' }] });
+  });
+});

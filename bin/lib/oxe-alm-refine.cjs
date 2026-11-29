@@ -85,7 +85,14 @@ function mdToAdf(md) {
   const content = [];
   let list = null;
   const flush = () => { if (list) { content.push(list); list = null; } };
+  let fence = null; // a ``` block: its lines verbatim in an ADF codeBlock (oxespace 29/11: alm comment with code)
   for (const raw of String(md).replace(/\r\n/g, '\n').split('\n')) {
+    const f = /^\s*```\s*([\w+-]*)\s*$/.exec(raw);
+    if (fence) {
+      if (f && !f[1]) { content.push({ type: 'codeBlock', ...(fence.lang ? { attrs: { language: fence.lang } } : {}), content: fence.lines.length ? [textNode(fence.lines.join('\n'))] : [] }); fence = null; } else fence.lines.push(raw);
+      continue;
+    }
+    if (f) { flush(); fence = { lang: f[1] || null, lines: [] }; continue; }
     const line = raw.replace(/\s+$/, '');
     if (!line.trim() || /^<!--.*-->$/.test(line.trim())) { flush(); continue; }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
@@ -102,6 +109,7 @@ function mdToAdf(md) {
     if (/^\|?\s*:?-{3,}/.test(line)) continue; // table separator
     content.push({ type: 'paragraph', content: inline(line.replace(/^\|\s*|\s*\|$/g, '').replace(/\s*\|\s*/g, ' — ')) });
   }
+  if (fence) content.push({ type: 'codeBlock', ...(fence.lang ? { attrs: { language: fence.lang } } : {}), content: fence.lines.length ? [textNode(fence.lines.join('\n'))] : [] });
   flush();
   return { type: 'doc', version: 1, content };
 }

@@ -374,7 +374,8 @@ function jiraProvider(cfg, env, ctx) {
       const after = await this.status(key);
       return { changed: true, status: after };
     },
-    async comment(key, text) { await request(c, 'POST', `${site}/rest/api/3/issue/${key}/comment`, { body: adf(text) }); },
+    // `alm comment` text is Markdown (oxespace 29/11: backticks arrived literally): **bold**, `code`, lists, ``` blocks
+    async comment(key, text, opts = {}) { await request(c, 'POST', `${site}/rest/api/3/issue/${key}/comment`, { body: opts.markdown ? require('./oxe-alm-refine.cjs').mdToAdf(text) : adf(text) }); },
     async link(key, otherKey, type = 'Relates') { await request(c, 'POST', `${site}/rest/api/3/issueLink`, { type: { name: type }, inwardIssue: { key }, outwardIssue: { key: otherKey } }); },
     /** OxeSpace 15/11 (alm supersede): the link types the site has, the issue's links and the close transition. */
     async linkTypes() {
@@ -1324,7 +1325,7 @@ async function comment(programDir, cfg, refOrKey, text, options = {}) {
     enqueue(programDir, [{ id: `comment:${link.ref}:${Date.now().toString(36)}`, op: 'comment', ref: link.ref, key: link.key, comments: [String(text)] }]);
     return { ref: link.ref, key: link.key, queued: true };
   }
-  await prov.comment(link.key, String(text));
+  await prov.comment(link.key, String(text), { markdown: options.markdown === true });
   return { ref: link.ref, key: link.key, commented: true };
 }
 
