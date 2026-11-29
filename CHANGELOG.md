@@ -4,6 +4,48 @@ Todas as versões seguem [Semantic Versioning](https://semver.org/). As mudança
 
 ---
 
+## [1.23.1] — 2026-11-29
+
+Correções que saíram do benchmark de 29/11/2026 (OXE 1.23.0 contra GitHub Spec Kit 1.4.5, OpenSpec 2.2.0, GSD Core 1.23.0 e Claude Code puro, no produto Restitui) e da avaliação do código da 1.23.0. O OXE foi o único com 82/82 no oráculo oculto, mas o bench expôs falhas nas bordas do fluxo: o CR, o próximo passo, as aprovações e o peso do `.oxe/`.
+
+### Mudança de escopo, próximo passo e aprovações
+
+- **CR pelo `/oxe` não termina sem origem:** o `install --claude --ide-local` passa a instalar a guarda de origem (hook `Stop`). No bench, um CR entregue pelo roteador foi implementado direto na conversa, sem CR, sem commit e editando um teste congelado, embora o workflow proíba isso nas primeiras linhas. Com a guarda, código de produto alterado sem tarefa, quick ou CR não encerra a sessão. `--no-origin-guard` deixa de fora.
+- **Aprovações só pela pessoa:** um hook `PreToolUse` (`oxe-guard.cjs --human-only`) bloqueia o agente em `spec approve`, `runtime signoff`, `decision confirm`, `gates resolve` e qualquer `--accept-*`. Ele também mostra o comando para o usuário rodar (`! …` no Claude Code). O hook só vê as chamadas do agente: o que a pessoa roda não passa por ele.
+  - Entra com `install --claude --ide-local`, com `guards install --approval-guard` ou dentro dos guardas completos. `--no-approval-guard` e `guards.human_only: false` desligam.
+  - No bench, o agente tinha assinado N1–N24 com `--by po`.
+- **Próximo passo honesto:** com o verify verde e critérios da SPEC (julgamento ou prova extra) ainda sem sign-off com evidência, o `status` aponta o `runtime signoff` desses critérios. Antes ele apontava um `program close` que reprovava (N13–N15). A conta vem de `pendingHumanEvidence()`, a mesma do close.
+- **Origem verificável:** um trailer `OXE-Task: <fase>/T<n>` que não existe nos planos deste checkout (`.oxe/plan/*.role.json`, `PLAN.json`) vira violação `task_unknown` no `ship check-origin`. Antes bastava o formato. Fase sem plano aqui, `Tn` solto ou checkout sem `.oxe/` (CI) continuam aceitos, marcados `unverified`.
+
+### Peso do `.oxe/`
+
+No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava 0 itens.
+
+- **Evidência num arquivo por tentativa:** o `EvidenceStore` grava um `evidence.ndjson` por tentativa, com o conteúdo na linha, em vez de um arquivo por saída de check. Conteúdo igual é guardado uma vez (`same_as`), e acima de 64 KB ficam o começo e o fim, com o checksum do todo. Tentativas no formato antigo continuam legíveis.
+- **Estado do run enxuto:** a saída de cada check fica como cauda (1 KB se passou, 16 KB se falhou), porque a saída inteira está na evidência. O `verify-full.json` é gravado em uma linha, e só com a cauda dos checks que passaram.
+- **`gc` compacta fases fechadas sem perder evidência:** converte a evidência antiga para `evidence.ndjson` (só remove os arquivos depois de reler o novo), enxuga o JSON do run e remove o `verify-full.json`. Roda no `oxe-cc gc --apply` e na limpeza leve depois de cada `phase close`. Na cópia do `.oxe/` do bench: de 4,6 MB e 1.741 arquivos para 3,3 MB e 298.
+
+### Outras correções
+
+- **`plan build`:** `symbols` escritos como nomes simples no arquivo de papel (`["createApp"]`) eram descartados em silêncio. Agora um nome solto vai para o primeiro arquivo de produto da tarefa, e `arquivo#nome` define o arquivo.
+- **`attention notify`:** o texto que vem do projeto não executa mais comando pelo `{summary}`. A linha de comando recebe só letras, dígitos e pontuação simples, e o texto inteiro fica em `OXE_ATTENTION_SUMMARY`.
+- **Pedidos do OxeSpace:**
+  - `quick commit` grava um merge em andamento mesmo sem mudança de arquivo;
+  - todo subcomando `alm` herda o bloco `alm` da worktree principal, como o `quick`, e aceita `--alm-dir`;
+  - `alm intake --type bug` avisa quando o projeto não tem tipo Bug e o card vira Task;
+  - `alm comment` converte Markdown em ADF (negrito, código, listas, blocos ```);
+  - `quick promote --body-file` acrescenta texto sob o corpo gerado do PR.
+- **Docs:**
+  - o QUICKSTART segue a trilha principal (sem o legado `/oxe-scan`, com `/oxe-ship`);
+  - o README lista o profile `lean`;
+  - a tabela "Versões publicadas" registra a 1.23.0 no npm.
+
+### Fica para a próxima minor
+
+- Ler o framework do pacote em vez de copiá-lo para cada projeto (cerca de 1,1 MB por projeto).
+- Variante lean do verify e do ship.
+- Quebrar `oxe-operational.cjs` e `oxe-cc.js`.
+
 ## [1.23.0] — 2026-11-28
 
 Construída ponta a ponta com o próprio `oxe-build` em perfil `lean` (`OB-61`..`OB-76`, 11 fases `F1`–`F11`, 18 entregas `OXB-230-01`..`OXB-230-18`, ADR `D-8`) eliminando os atritos reais observados no corte de `v1.22.2` e no dogfooding da `v1.23.0`, fechando os loops automáticos da `1.22.2`, inaugurando o ecossistema aberto com servidor MCP nativo (`15` tools), ALM GitHub/GitLab Issues, Dashboard v2 multi-agente simplificado ao vivo, Strangler Fig Fatia 3 (`D-6`), a experiência autônoma ponta a ponta **`oxe-cc primer` + `oxe-cc deliver`** (Chat-Driven, Terminal Headless, smoke HTTP real, auto-branch/commit e ondas paralelas disjuntas) e a facade ergonômica **`createClient(projectRoot)` com ESM nativo** — com **zero novas dependências npm de produção**.
