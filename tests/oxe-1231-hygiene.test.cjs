@@ -31,6 +31,8 @@ describe('item 10 — credenciais do Jira lidas na hora da chamada', () => {
       await rest.request('GET', `${rest.site}/rest/api/3/myself`);
       assert.equal(basicUser(seen), 'a@b.c:novo');
       assert.equal(rest.site, 'https://example.atlassian.net');
+      // the runtime layers pass process.env itself down: still resolved
+      assert.equal(alm.credentialEnv(['JIRA_API_TOKEN'], { env: process.env, userEnv }).JIRA_API_TOKEN, 'novo');
       // the provider resolves the same way
       const prov = alm.provider(jiraCfg(), { http, userEnv });
       assert.equal(prov.name, 'jira');

@@ -231,7 +231,8 @@ function cachedUserEnvVar(name) {
  * injects the reader (tests); without it the registry is read once per variable per process. Falls back silently.
  */
 function credentialEnv(names, options = {}) {
-  if (options.env) return options.env;
+  // the runtime layers hand down `options.env || process.env`: the real process env is not an explicit one
+  if (options.env && options.env !== process.env) return options.env;
   // a hermetic child process (a test that spawns the CLI) can turn the User-scope read off
   if (process.env.OXE_ALM_USER_ENV === '0' && typeof options.userEnv !== 'function') return process.env;
   const reader = typeof options.userEnv === 'function'
