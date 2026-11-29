@@ -342,6 +342,14 @@ const REQUIRED = {
   epic: ['Objetivo', 'Escopo', 'Fora de escopo', 'Métricas de sucesso'],
 };
 
+const TASK_EXAMPLES = {
+  Objetivo: 'exportar o relatório de vendas em CSV a partir da tela Relatórios.',
+  'Critérios de aceite': '1. **CA-1** — Dado um relatório com 3 linhas, quando clico em Exportar, então o CSV tem o cabeçalho e 3 linhas · Teste: tests/export-csv.test.cjs',
+  'Regras técnicas': '- **RT-1** — o export reutiliza o serviço de relatórios; nenhuma dependência nova.',
+  'Fora de escopo': '- Exportar em XLSX ou PDF.',
+  'Definição de pronto': '- CA-1 com teste verde no CI e PR revisado.',
+};
+
 function skeleton(c) {
   const kind = c.kind;
   const art = c.project_artifacts && c.project_artifacts.has_any ? c.project_artifacts : null;
@@ -417,7 +425,9 @@ function skeleton(c) {
     `# ${c.key} — ${c.summary || '(sem título)'}`,
     '',
   ];
-  for (const s of SECTIONS[kind]) out.push(`## ${s}`, '', ...body[s], '');
+  // oxespace 29/11 (item 15): a task skeleton shows the expected shape of each required section in one example line
+  // ("_Exemplo: …_"); the lint ignores it, so an untouched section still fails
+  for (const s of SECTIONS[kind]) out.push(`## ${s}`, '', ...body[s], ...(kind === 'task' && TASK_EXAMPLES[s] && !known.includes(s) ? ['', `_Exemplo: ${TASK_EXAMPLES[s]}_`] : []), '');
   out.push('<!-- Texto original do card (não vai para a descrição; vira comentário no apply) -->', '<!--', (c.description || '(vazio)').replace(/--/g, '—'), '-->', '');
   return `${out.join('\n')}`;
 }
@@ -427,6 +437,8 @@ function skeleton(c) {
 const VAGUE_RE = /\b(melhor(ar|ia)?|r[aá]pid[oa]s?|lent[oa]|adequad[oa]|intuitiv[oa]|f[aá]cil|eficiente|otimizad?[oa]?|otimizar|bom|boa|amig[aá]vel|robust[oa]|simples|moderno|bonit[oa]|fluid[oa]|perform[aá]tic[oa])\b/i;
 const HAS_NUMBER_RE = /\d/;
 
+const EXAMPLE_LINE_RE = /^\s*_Exemplo:.*_\s*$/;
+
 function sectionsOf(md) {
   const out = new Map();
   let cur = null;
@@ -434,7 +446,8 @@ function sectionsOf(md) {
   for (const line of String(md).replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n')) {
     const h = /^##\s+(.*)$/.exec(line);
     if (h) { cur = h[1].trim(); out.set(cur, []); continue; }
-    if (cur && !/^<!--/.test(line.trim())) out.get(cur).push(line);
+    // an example line of the skeleton ("_Exemplo: …_") shows the shape; it is never content
+    if (cur && !/^<!--/.test(line.trim()) && !EXAMPLE_LINE_RE.test(line)) out.get(cur).push(line);
   }
   for (const [k, v] of out) out.set(k, v.join('\n').replace(/<!--[\s\S]*?-->/g, '').trim());
   return out;
@@ -570,7 +583,8 @@ function lintSpec(md, kind, options = {}) {
   const body = [...sec.entries()].filter(([k]) => k !== 'Perguntas em aberto').map(([, v]) => v).join('\n');
   const tbc = (body.match(TBC_RE_G) || []).length;
   const questions = (sec.get('Perguntas em aberto') || '').split('\n').map((l) => l.replace(/^\s*[-*\d.)]+\s*/, '').trim()).filter((l) => l && !/^\(preencha/.test(l) && !/^\(?\s*nenhuma\b/i.test(l));
-  if (tbc && !questions.length) errors.push(`${tbc} item(ns) "A confirmar" sem pergunta em "Perguntas em aberto"`);
+  // oxespace 29/11 (item 15): say how to fix it, not only what is wrong
+  if (tbc && !questions.length) errors.push(`${tbc} item(ns) "A confirmar" sem pergunta em "Perguntas em aberto": ${sec.has('Perguntas em aberto') ? 'escreva' : 'crie a seção "## Perguntas em aberto" e escreva'} nela cada pergunta em aberto (uma por linha, "- …"), ou tire a marca "A confirmar" do que já está decidido`);
   if (tbc) warnings.push(`${tbc} item(ns) "A confirmar": o card recebe needs-info, com as perguntas num comentário`);
   const artifacts = options.artifacts || (options.projectRoot ? discoverProjectArtifacts(options.projectRoot, options.activeSession || null) : null);
   if (kind === 'story' && artifacts && artifacts.has_any) {

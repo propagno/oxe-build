@@ -137,3 +137,41 @@ describe('item 12 — alm intake termina com a chave sozinha', () => {
     assert.equal(out.reused, true);
   });
 });
+
+describe('item 15 — alm intake --type task: lint que diz como corrigir e esqueleto com exemplo', () => {
+  const refine = require(path.join(LIB, 'oxe-alm-refine.cjs'));
+  const taskSpec = (extra = '') => [
+    '## Objetivo', '', 'Exportar o relatório em CSV.', '',
+    '## Critérios de aceite', '', '1. **CA-1** — Dado um relatório com 3 linhas, quando exporto, então o CSV tem 3 linhas · Teste: tests/x.test.cjs', '',
+    '## Regras técnicas', '', '- **RT-1** — formato do separador: A confirmar', '',
+    '## Fora de escopo', '', '- XLSX', '',
+    '## Definição de pronto', '', '- CI verde', '',
+    extra,
+  ].join('\n');
+
+  it('"A confirmar" sem a seção de perguntas: a mensagem diz como corrigir', () => {
+    const lint = refine.lintSpec(taskSpec(), 'task');
+    assert.equal(lint.ok, false);
+    const msg = lint.errors.find((e) => /A confirmar/.test(e));
+    assert.match(msg, /crie a seção "## Perguntas em aberto"/);
+    assert.match(msg, /ou tire a marca "A confirmar"/);
+    // with the section and the question, it passes
+    assert.equal(refine.lintSpec(taskSpec('## Perguntas em aberto\n\n- Vírgula ou ponto e vírgula?\n'), 'task').ok, true);
+  });
+
+  it('o esqueleto de task traz uma linha de exemplo por seção obrigatória, e o lint a ignora', () => {
+    const skel = refine.skeleton({ key: 'IN-1', url: '', kind: 'task', type: 'task', status: null, summary: 'Exportar relatório', description: '', description_hash: '', labels: [], parent: null, links: [], comments: [], fix_versions: [], dev: null, code_refs: [], code_refs_found: [], design_refs: [], collected_at: '2026-11-29T00:00:00.000Z' });
+    const body = refine.descriptionBody(skel);
+    const sections = body.split(/^## /m).slice(1);
+    for (const s of refine.REQUIRED.task) {
+      const sec = sections.find((x) => x.startsWith(`${s}\n`));
+      assert.ok(sec, `section ${s}`);
+      assert.match(sec, /^_Exemplo: .+_$/m, `example in ${s}`);
+    }
+    // the examples are not content: an untouched skeleton still fails (Fora de escopo empty, CA without a test)
+    const lint = refine.lintSpec(body, 'task');
+    assert.equal(lint.ok, false);
+    assert.ok(lint.errors.some((e) => /Fora de escopo sem nenhum item/.test(e)));
+    assert.equal(lint.criteria.length, 1, 'the example CA is not parsed as a criterion');
+  });
+});
