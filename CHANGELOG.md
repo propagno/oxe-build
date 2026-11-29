@@ -34,6 +34,7 @@ No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava
   - **Resultado:** na cópia do projeto do bench, junto com o `gc`, o `.oxe/` foi de 4,6 MB e 1.741 arquivos para cerca de 2,3 MB e 151.
   - **Padrão:** continua `nested`.
 - **Verify e ship lean:** sob `profile: "lean"`, o `/oxe-verify` lê `lean/verify.md` (2,9 KB, antes 30 KB) e o `/oxe-ship` lê `lean/ship.md` (3,8 KB, antes 13 KB). Flags e caminhos raros continuam no workflow completo (`oxe-cc workflow path <slug> --full`).
+- **Arquivos-deus quebrados, sem mudança de comportamento:** `oxe-operational.cjs` foi de 13.742 para 8.821 linhas (−36%), com o ciclo de programa e fase, os checkpoints, o ciclo de tarefa e o `runtime execute` movidos para `bin/lib/operational/`. `oxe-cc.js` foi de 9.108 para 5.504 linhas (−40%), com os comandos `plan`/`verify`, `ship`/`grill`/`report`/`decision`, `alm`/`docs`/`trace` e `runtime` movidos para `bin/lib/commands/`. As mesmas 229 exportações; cada função movida foi conferida contra o texto original.
 
 ### Outras correções
 
