@@ -957,6 +957,8 @@ function createOpsCommandRegistry(deps = {}) {
           const kb = Math.round((out.dry_run ? out.reclaimable_bytes : out.reclaimed_bytes) / 1024);
           if (out.dry_run) {
             console.log(`  ${yellow}(simulação)${reset} oxe-cc gc: ${out.items.length} item(ns) elegível(is) · ~${kb} KB liberáveis`);
+            const cp = out.compacted;
+            if (cp && cp.items && cp.items.length) console.log(`  ${dim}fases fechadas: ${cp.runs.length} run(s) compactáveis sem perder evidência · ${cp.removed_files} arquivo(s) a menos · ~${Math.round(cp.saved_bytes / 1024)} KB${reset}`);
             console.log(`  ${dim}rode com --apply para limpar preservando a sessão e a run ativa${reset}`);
           } else {
             console.log(`  ${green}✓${reset} oxe-cc gc: ${out.removed_count} item(ns) removido(s) · ~${kb} KB liberados`);

@@ -395,6 +395,17 @@ function runOxeGc(projectRoot, options = {}) {
     } catch { /* ignore */ }
   }
 
+  // 1.23.1: lossless compaction of closed phases' runs (old evidence layout → evidence.ndjson, run JSON outputs as
+  // tails, verify-full.json dropped) — also in the lightweight pass after a phase close
+  let compacted = null;
+  try {
+    compacted = require('./oxe-gc-compact.cjs').compactClosedRuns(rootAbs, { apply });
+    reclaimableBytes += compacted.saved_bytes;
+    if (apply) { reclaimedBytes += compacted.saved_bytes; removedCount += compacted.removed_files; }
+  } catch (err) {
+    compacted = { error: err && err.message ? err.message : String(err), items: [], saved_bytes: 0, removed_files: 0 };
+  }
+
   if (apply && prunedWorktree) {
     spawnSync('git', ['worktree', 'prune'], { cwd: rootAbs, encoding: 'utf8', windowsHide: true });
   }
@@ -411,6 +422,7 @@ function runOxeGc(projectRoot, options = {}) {
     removed_count: removedCount,
     items,
     categories,
+    compacted,
     skipped,
   };
 }
