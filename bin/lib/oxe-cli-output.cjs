@@ -28,11 +28,46 @@ const PLAIN_GLYPHS = [
   [/[←-⇿⌀-⏿①-➿⤀-⯿️]|[\u{1F000}-\u{1FAFF}]/gu, ''],
 ];
 
-function toPlain(text) {
+/**
+ * oxespace 29/11 (item 11): text that came from the user or from the ALM (a card summary, a Jira comment) is marked
+ * with {@link verbatim} so the plain writer copies it as is: "├── a → b" in a Jira summary is the user's text, not
+ * CLI decoration. The markers are two Private Use characters; every writer installed by oxe-cc strips them, so they
+ * never reach the terminal, a log or a JSON document.
+ */
+const VERBATIM_OPEN = '';
+const VERBATIM_CLOSE = '';
+const VERBATIM_SPAN_RE = /([\s\S]*?)/g;
+const VERBATIM_MARK_RE = /[]/g;
+const hasMarker = (text) => text.includes(VERBATIM_OPEN) || text.includes(VERBATIM_CLOSE);
+
+/** Marks text that came from the user or from the ALM: the plain writer keeps it faithful. */
+function verbatim(text) {
+  if (text == null) return '';
+  return `${VERBATIM_OPEN}${String(text).replace(VERBATIM_MARK_RE, '')}${VERBATIM_CLOSE}`;
+}
+
+/** Removes the verbatim markers and keeps the text. */
+function stripVerbatim(text) {
+  return String(text).replace(VERBATIM_MARK_RE, '');
+}
+
+function plainSegment(text) {
   // Colors too: some lines use the ANSI constants without asking useAnsiColors(); a log gets no escape codes.
   let out = String(text).replace(/\x1b\[[0-9;]*m/g, '');
   for (const [re, rep] of PLAIN_GLYPHS) out = out.replace(re, rep);
   return out;
+}
+
+function toPlain(text) {
+  const src = String(text);
+  if (!hasMarker(src)) return plainSegment(src);
+  let out = '';
+  let last = 0;
+  for (const m of src.matchAll(VERBATIM_SPAN_RE)) {
+    out += plainSegment(stripVerbatim(src.slice(last, m.index))) + m[1];
+    last = m.index + m[0].length;
+  }
+  return out + plainSegment(stripVerbatim(src.slice(last)));
 }
 
 /** Plain when forced (`OXE_PLAIN=1` / `--plain`) or when stdout is not a TTY, unless `OXE_PLAIN=0`. */
@@ -49,6 +84,20 @@ function installPlainWriter(stream) {
     if (typeof chunk === 'string' || Buffer.isBuffer(chunk)) {
       const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
       return original(Buffer.from(toPlain(text), 'utf8'), typeof encoding === 'function' ? encoding : cb);
+    }
+    return original(chunk, encoding, cb);
+  };
+  return () => { stream.write = original; };
+}
+
+/** Outside plain mode: only strips the verbatim markers, so they never reach the terminal. */
+function installVerbatimStripper(stream) {
+  const original = stream.write.bind(stream);
+  stream.write = (chunk, encoding, cb) => {
+    if (typeof chunk === 'string' && hasMarker(chunk)) return original(stripVerbatim(chunk), encoding, cb);
+    if (Buffer.isBuffer(chunk)) {
+      const text = chunk.toString('utf8');
+      if (hasMarker(text)) return original(Buffer.from(stripVerbatim(text), 'utf8'), typeof encoding === 'function' ? encoding : cb);
     }
     return original(chunk, encoding, cb);
   };
@@ -108,4 +157,4 @@ function createTaskNdjsonEmitter(write) {
   };
 }
 
-module.exports = { toPlain, isPlainMode, installPlainWriter, createTaskNdjsonEmitter, PLAIN_GLYPHS };
+module.exports = { toPlain, verbatim, stripVerbatim, isPlainMode, installPlainWriter, installVerbatimStripper, createTaskNdjsonEmitter, PLAIN_GLYPHS };

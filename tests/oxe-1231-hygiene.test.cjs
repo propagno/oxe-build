@@ -3,10 +3,36 @@
 // 1.23.1 hygiene items from the OxeSpace backlog of 29/11/2026.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const LIB = path.join(__dirname, '..', 'bin', 'lib');
+const CLI = path.join(__dirname, '..', 'bin', 'oxe-cc.js');
 const alm = require(path.join(LIB, 'oxe-alm.cjs'));
+const cliOutput = require(path.join(LIB, 'oxe-cli-output.cjs'));
+
+const MARKER_RE = /[]/;
+const dirs = [];
+process.on('exit', () => { for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
+
+function almProject() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oxe-1231-hyg-'));
+  dirs.push(dir);
+  fs.mkdirSync(path.join(dir, '.oxe'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.oxe', 'config.json'), JSON.stringify({ alm: { provider: 'jira', program: 'p', jira: { project: 'OXE' }, writer: 'w' } }));
+  return dir;
+}
+
+// a hermetic CLI run: no real credential, no User-scope read, plain output forced
+function runCli(args, extraEnv = {}) {
+  return spawnSync(process.execPath, [CLI, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, NO_COLOR: '1', OXE_PLAIN: '1', OXE_ALM_USER_ENV: '0', JIRA_SITE: '', JIRA_EMAIL: '', JIRA_API_TOKEN: '', OXE_ALM_WRITER: '', ...extraEnv },
+  });
+}
 
 const jiraCfg = () => alm.almConfig({ alm: { provider: 'jira', jira: { project: 'OXE' } } }, { defaultProgram: 'p' });
 const basicUser = (headers) => Buffer.from(String(headers.Authorization).replace(/^Basic /, ''), 'base64').toString('utf8');
@@ -56,5 +82,32 @@ describe('item 10 — credenciais do Jira lidas na hora da chamada', () => {
     const http = async () => ({ status: 401, json: null, text: '' });
     const rest = alm.jiraRest(jiraCfg(), { http, env, userEnv: (n) => (n === 'JIRA_API_TOKEN' ? 'novo' : env[n]) });
     await assert.rejects(rest.request('GET', `${env.JIRA_SITE}/rest/api/3/myself`), /JIRA_API_TOKEN neste processo difere/);
+  });
+});
+
+describe('item 11 — --plain mantém fiel o texto do usuário', () => {
+  it('toPlain copia o trecho marcado como veio e ainda troca os glifos do CLI', () => {
+    const line = `  ✓ OXE-1 → ${cliOutput.verbatim('├── a → b')} ✓`;
+    assert.equal(cliOutput.toPlain(line), '  OK OXE-1 -> ├── a → b OK');
+    assert.equal(cliOutput.toPlain('✓'), 'OK');
+    // a stray marker never survives
+    assert.equal(cliOutput.toPlain(`x${cliOutput.verbatim('y').slice(0, 2)}`), 'xy');
+  });
+
+  it('fora do modo plain os marcadores nunca chegam ao terminal', () => {
+    const chunks = [];
+    const stream = { write: (c) => { chunks.push(String(c)); return true; } };
+    const restore = cliOutput.installVerbatimStripper(stream);
+    stream.write(`  ✓ ${cliOutput.verbatim('a → b')}\n`);
+    restore();
+    assert.equal(chunks.join(''), '  ✓ a → b\n');
+  });
+
+  it('alm intake --dry-run em modo plain mostra o título como foi escrito', () => {
+    const dir = almProject();
+    const r = runCli(['alm', 'intake', '--type', 'task', '--summary', 'Árvore ├── a → b', '--dry-run', '--dir', dir]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /criaria Task "Árvore ├── a → b"/);
+    assert.ok(!MARKER_RE.test(r.stdout), "no marker in the output");
   });
 });

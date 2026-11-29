@@ -9,6 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 const { createCommandRegistry, FALL_THROUGH } = require('../oxe-command-registry.cjs');
+// oxespace 29/11: text from the user or from the ALM (summaries, comments) passes the plain writer as is
+const { verbatim: vb } = require('../oxe-cli-output.cjs');
 
 function createAlmCommandRegistry(deps = {}) {
   const colors = deps.colors || {};
@@ -126,7 +128,7 @@ function createAlmCommandRegistry(deps = {}) {
           if (!out.planned && !out.confirmed) process.exitCode = 1;
         } else if (action === 'version') console.log(out.exists ? `  ${dim}= versão ${out.version} já existe${out.released ? ' (lançada)' : ''}${reset}` : out.planned ? `  ${yellow}[ensaio]${reset} criaria a versão ${out.version}` : `  ${green}✓${reset} versão ${out.version} criada`);
         else if (out.planned) {
-          console.log(`  ${yellow}[ensaio]${reset} criaria ${out.planned.type} "${out.planned.summary}"${out.planned.epic ? ` · épico ${out.planned.epic}` : ''}${out.planned.version ? ` · versão ${out.planned.version}` : ''}${out.planned.priority ? ` · prioridade ${out.planned.priority}` : ''} · rótulos ${out.planned.labels.join(', ')} · ${out.planned.description_lines} linha(s) de descrição (ref ${out.ref})${out.offline ? ' · conferido offline (sem credencial)' : ''}`);
+          console.log(`  ${yellow}[ensaio]${reset} criaria ${out.planned.type} "${vb(out.planned.summary)}"${out.planned.epic ? ` · épico ${out.planned.epic}` : ''}${out.planned.version ? ` · versão ${out.planned.version}` : ''}${out.planned.priority ? ` · prioridade ${out.planned.priority}` : ''} · rótulos ${out.planned.labels.join(', ')} · ${out.planned.description_lines} linha(s) de descrição (ref ${out.ref})${out.offline ? ' · conferido offline (sem credencial)' : ''}`);
           if (out.planned.type_note) console.log(`  ${yellow}!${reset} ${out.planned.type_note}`);
           if (out.lint) {
             console.log(`  ${out.lint.ok ? `${green}✓${reset}` : `${red}✗${reset}`} lint do arquivo (refine): ${out.lint.criteria} critério(s)${out.lint.needs_info ? ' · com "A confirmar" (needs-info)' : ''}`);
@@ -136,7 +138,9 @@ function createAlmCommandRegistry(deps = {}) {
           }
           // OXB-C28-8: the last line says the rehearsal wrote nothing and how to write
           console.log(`  ensaio: nada gravado — rode de novo com --apply para criar o card${out.lint && !out.lint.ok ? ' (depois de corrigir o lint acima)' : ''}`);
-        } else console.log(out.reused ? `  ${dim}= ${out.ref} já existe: ${out.key}${reset}` : `  ${green}✓${reset} ${out.ref} → ${out.key} (${out.status || 'criado'})${out.confirmed ? '' : ` ${yellow}(releitura não confirmou)${reset}`}${out.type_note ? `\n  ${yellow}!${reset} ${out.type_note}` : ''}`);
+        } else {
+          console.log(out.reused ? `  ${dim}= ${out.ref} já existe: ${out.key}${reset}` : `  ${green}✓${reset} ${out.ref} → ${out.key} (${out.status || 'criado'})${o.summary ? ` "${vb(o.summary)}"` : ''}${out.confirmed ? '' : ` ${yellow}(releitura não confirmou)${reset}`}${out.type_note ? `\n  ${yellow}!${reset} ${out.type_note}` : ''}`);
+        }
       } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }
       return;
     }
@@ -318,14 +322,14 @@ function createAlmCommandRegistry(deps = {}) {
           if (out.dry_run) console.log(`  ${dim}ensaio: nada foi gravado no ALM. Para gravar: oxe-cc alm pr-merged --pr ${out.pr} --apply${reset}`);
           if ((out.errors || []).length) process.exitCode = 1;
         } else if (sub === 'search') {
-          console.log(`  ${out.count} card(s) · ${dim}${out.jql}${reset}`);
-          for (const card of out.cards) console.log(`  ${card.key}  ${card.status || '—'}  ${card.summary}${card.labels.length ? ` ${dim}[${card.labels.join(', ')}]${reset}` : ''}`);
+          console.log(`  ${out.count} card(s) · ${dim}${vb(out.jql)}${reset}`);
+          for (const card of out.cards) console.log(`  ${card.key}  ${card.status || '—'}  ${vb(card.summary)}${card.labels.length ? ` ${dim}[${card.labels.join(', ')}]${reset}` : ''}`);
           if (!out.count) console.log(`  ${dim}nenhum card — sem duplicata aparente${reset}`);
         } else if (sub === 'list') {
           console.log(`  ${out.count} card(s) em ${out.states.join(', ')}`);
           for (const card of out.cards) {
             const prsTxt = out.with_prs ? (card.prs.length ? ` · ${card.prs.map((x) => `#${x.pr}${x.kind === 'closes' ? ' fecha' : x.kind === 'partial' ? ' parte' : ''}`).join(', ')}` : ` · ${yellow}sem PR mergeado${reset}`) : '';
-            console.log(`  ${card.key}  ${card.status || '—'}  ${card.summary}${prsTxt}`);
+            console.log(`  ${card.key}  ${card.status || '—'}  ${vb(card.summary)}${prsTxt}`);
           }
         } else if (sub === 'ack') {
           console.log(out.failed ? `  ${yellow}!${reset} ${out.id}: falha registrada (tentativa ${out.attempts}); continua na fila` : `  ${green}✓${reset} ${out.id} concluída · ${out.remaining} na fila`);
@@ -365,8 +369,12 @@ function createAlmCommandRegistry(deps = {}) {
           console.log(`    ${p.close.skipped ? `não fecha: ${p.close.why}` : `fecha por "${p.close.transition}" → "${p.close.to}"${p.close.resolution ? ` (resolution ${p.close.resolution})` : ''}`}${out.applied ? ` · agora em "${out.status}"` : ''}`);
           console.log(`    comentário: ${p.comment}`);
           if (out.planned) console.log(`  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
+        } else if (sub === 'comment') {
+          // the comment is the user's text: shown as written, never rewritten by the plain writer
+          if (out.planned) console.log(`  ${yellow}(simulação)${reset} comentaria em ${out.planned.key}: ${vb(out.planned.comment)}\n  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
+          else console.log(out.queued ? `  ${cyan}⇢${reset} ${out.key}: comentário na fila do MCP (oxe-cc alm queue)` : `  ${green}✓${reset} ${out.key}: comentado${o.text ? ` · ${vb(o.text)}` : ''}`);
         } else if (sub === 'summary' && !out.planned) {
-          console.log(out.ok ? `  ${green}✓${reset} ${out.key}: título "${out.summary}"${out.commented ? ' · comentado' : ''}` : `  ${red}✗${reset} ${out.key}: o Jira não confirmou o título (agora: "${out.summary || '—'}")`);
+          console.log(out.ok ? `  ${green}✓${reset} ${out.key}: título "${vb(out.summary)}"${out.commented ? ' · comentado' : ''}` : `  ${red}✗${reset} ${out.key}: o Jira não confirmou o título (agora: "${vb(out.summary || "—")}")`);
           if (!out.ok) process.exitCode = 1;
         } else if (sub === 'version' && !out.planned) {
           console.log(out.ok ? `  ${green}✓${reset} ${out.key}: versão ${out.version}${out.changed ? ` (antes: ${(out.before || []).join(', ') || '—'})` : ' (já era essa)'}${out.commented ? ' · comentado' : ''}` : `  ${red}✗${reset} ${out.key}: o Jira não confirmou a versão ${out.version} (agora: ${(out.versions || []).join(', ') || '—'})`);

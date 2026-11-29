@@ -89,7 +89,12 @@ if (process.argv.includes('--plain')) process.argv = process.argv.filter((a) => 
 if (PLAIN_OUTPUT_MODE) {
   // stdout in --json mode carries data (JSON/NDJSON): its strings are not rewritten. Decoration on stderr is.
   if (!JSON_OUTPUT_MODE) cliOutput.installPlainWriter(process.stdout);
+  else cliOutput.installVerbatimStripper(process.stdout);
   cliOutput.installPlainWriter(process.stderr);
+} else {
+  // oxespace 29/11: the verbatim markers (user/ALM text) never reach the terminal
+  cliOutput.installVerbatimStripper(process.stdout);
+  cliOutput.installVerbatimStripper(process.stderr);
 }
 
 function decor(...args) {
