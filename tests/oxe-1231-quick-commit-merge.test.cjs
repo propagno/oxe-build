@@ -135,3 +135,18 @@ describe('quick promote --partial', () => {
     assert.ok(quick.promote(dir, { dryRun: true, openPr: true, base: 'main', fetch: false }).body.startsWith('Fecha OXE-551'), 'sem a flag continua Fecha');
   });
 });
+
+// oxespace 29/11 (backlog item 14): extra trailers on every quick commit, from config.
+describe('quick.commit_trailers', () => {
+  it('acrescenta as linhas Nome: valor do config depois dos trailers do quick; ignora o que não é trailer', () => {
+    const dir = repo();
+    fs.writeFileSync(path.join(dir, '.oxe', 'config.json'), JSON.stringify({ quick: { commit_trailers: ['Co-Authored-By: Claude <noreply@anthropic.com>', 'isto não é trailer'] } }));
+    quick.start(dir, { key: 'OXE-600', objective: 'trailers configuráveis no commit' });
+    fs.writeFileSync(path.join(dir, 't.txt'), 't\n');
+    const r = quick.commit(dir, { message: 'feat: trailers (OXE-600)', all: true });
+    const body = git(dir, 'log', '-1', '--format=%B');
+    assert.match(body, /OXE-Quick: Q-[\s\S]*OXE-Card: OXE-600[\s\S]*Co-Authored-By: Claude <noreply@anthropic\.com>/);
+    assert.doesNotMatch(body, /isto não é trailer/);
+    assert.match(r.message, /Co-Authored-By/);
+  });
+});

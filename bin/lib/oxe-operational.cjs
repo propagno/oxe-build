@@ -1912,6 +1912,7 @@ function ownPushedPromoteBranch(projectRoot, activeSession, branch, remote, remo
  */
 function resolvePromoteBase(projectRoot, requested, remote = 'origin', options = {}) {
   const warnings = [];
+  const notes = [];
   const remotes = gitLines(projectRoot, ['remote']) || [];
   const hasRemote = remotes.includes(remote);
   let name = requested ? String(requested).trim() : '';
@@ -1929,9 +1930,10 @@ function resolvePromoteBase(projectRoot, requested, remote = 'origin', options =
   const localSha = (gitLines(projectRoot, ['rev-parse', '--verify', '-q', `refs/heads/${name}`]) || [])[0];
   if (localSha) {
     const behind = Number(((gitLines(projectRoot, ['rev-list', '--count', `${localSha}..${remoteRef}`]) || [])[0]) || 0);
-    if (behind > 0) warnings.push(`a branch local ${name} está ${behind} commit(s) atrás de ${remoteRef} — a base usada é ${remoteRef}`);
+    // oxespace 29/11: informational only — the base used is the remote ref
+    if (behind > 0) notes.push(`branch local ${name} ${behind} commit(s) atrás de ${remoteRef}; a base usada é ${remoteRef}`);
   }
-  return { ref: remoteRef, requested: requested || null, warnings };
+  return { ref: remoteRef, requested: requested || null, warnings, notes };
 }
 
 /**

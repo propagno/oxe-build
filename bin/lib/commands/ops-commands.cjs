@@ -561,6 +561,7 @@ function createOpsCommandRegistry(deps = {}) {
             } catch { /* auxiliar */ }
           } else if (action === 'promote') {
             for (const w of out.warnings || []) console.log(`  ${yellow}!${reset} ${w}`);
+            for (const n of out.notes || []) console.log(`  ${dim}nota: ${n}${reset}`);
             if (out.promoted) {
               console.log(`  ${green}✓${reset} PR aberto para ${out.id}${out.key ? ` (${out.key})` : ''}: ${out.pr || out.title}`);
             } else {

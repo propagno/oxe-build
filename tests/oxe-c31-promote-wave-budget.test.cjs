@@ -155,7 +155,8 @@ describe('OXB-C31-5: quick promote checks origin against <remote>/<base>', () =>
     await op.runtimeQuick(dir, null, { action: 'done', noAlm: true });
     const out = await op.runtimeQuick(dir, null, { action: 'promote', id: started.id, base: 'main', dryRun: true });
     assert.equal(out.range_base, 'origin/main');
-    assert.match((out.warnings || []).join('\n'), /main está 3 commit\(s\) atrás de origin\/main/);
+    // 1.23.1 (oxespace 29/11): a note now, not a warning
+    assert.match((out.notes || []).join('\n'), /main local 3 commit\(s\) atrás de origin\/main/);
     assert.equal(out.origin.range, 'origin/main..HEAD');
     assert.notEqual(out.origin.ok, false, JSON.stringify(out.origin.violations || []));
   });

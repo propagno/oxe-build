@@ -406,7 +406,9 @@ function commitMsg(root, file, options = {}) {
   }
   const quick = options.currentQuick || null;
   if (quick) {
-    const trailers = [`OXE-Quick: ${quick.id}`, ...(quick.key ? [`OXE-Card: ${quick.key}`] : [])];
+    // 1.23.1: plus quick.commit_trailers from the config (the same extra trailers as `quick commit`)
+    const extra = (config && config.quick && Array.isArray(config.quick.commit_trailers) ? config.quick.commit_trailers : []).map((t) => String(t).trim()).filter((t) => /^[A-Za-z][\w-]*:\s+\S/.test(t) && !text.includes(t));
+    const trailers = [`OXE-Quick: ${quick.id}`, ...(quick.key ? [`OXE-Card: ${quick.key}`] : []), ...extra];
     fs.writeFileSync(file, appendTrailers(text, trailers));
     return { ok: true, appended: trailers };
   }

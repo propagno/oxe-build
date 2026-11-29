@@ -110,6 +110,16 @@ function current(root) {
 }
 
 const trailers = (rec) => [`OXE-Quick: ${rec.id}`, ...(rec.key ? [`OXE-Card: ${rec.key}`] : [])];
+/**
+ * oxespace 29/11: `quick.commit_trailers` in .oxe/config.json — extra trailers on every quick commit, e.g.
+ * ["Co-Authored-By: Claude <noreply@anthropic.com>"]. Only `Name: value` lines; anything else is ignored.
+ */
+function extraTrailers(root) {
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.oxe', 'config.json'), 'utf8')); } catch { cfg = null; }
+  const list = cfg && cfg.quick && Array.isArray(cfg.quick.commit_trailers) ? cfg.quick.commit_trailers : [];
+  return list.map((t) => String(t).trim()).filter((t) => /^[A-Za-z][\w-]*:\s+\S/.test(t));
+}
 
 /** The QUICK.md of a new quick: the objective is the mini-spec; the workflow fills the steps and the verification. */
 function quickMd(rec) {
@@ -300,7 +310,7 @@ function commit(root, input = {}) {
     // --dry-run: what would be committed and the message with the trailers; nothing staged, nothing committed
     const files = input.all ? git(['status', '--porcelain']).split(/\r?\n/).filter((l) => l.length > 3).map(parsePorcelainLine).filter(Boolean)
       : input.paths && input.paths.length ? input.paths : git(['diff', '--cached', '--name-only']).split(/\r?\n/).map((l) => originMod.unquoteGitPath(l)).filter(Boolean);
-    return { id: rec.id, key: rec.key, dry_run: true, files, message: originMod.appendTrailers(message, trailers(rec)).trim() };
+    return { id: rec.id, key: rec.key, dry_run: true, files, message: originMod.appendTrailers(message, [...trailers(rec), ...extraTrailers(root)]).trim() };
   }
   const hasExplicitPaths = Boolean(!input.all && input.paths && input.paths.length);
   const normRel = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -328,7 +338,7 @@ function commit(root, input = {}) {
   // A merge commit is always whole: git refuses a partial commit (`--only <paths>`) during a merge.
   const merging = spawn('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).status === 0;
   if (!staged.length && !merging) throw new Error('nada para commitar: passe os arquivos, --all, ou faça git add antes');
-  const full = originMod.appendTrailers(message, trailers(rec));
+  const full = originMod.appendTrailers(message, [...trailers(rec), ...extraTrailers(root)]);
   const tmp = path.join(dirOf(root), `.commit-${rec.id}.txt`);
   fs.mkdirSync(dirOf(root), { recursive: true });
   fs.writeFileSync(tmp, full);
@@ -509,6 +519,7 @@ function promote(root, input = {}) {
   // program worktrees, and refused 84 commits the PR never carried. Like runtime promote (OXB-157): the range starts
   // at <remote>/<base> when it exists; the PR still targets <base>.
   const warnings = [];
+  const notes = [];
   let rangeBase = base;
   if (!/^[0-9a-f]{7,40}$/i.test(base) && !base.includes('/')) {
     const git = (args) => spawn('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }) || {};
@@ -520,7 +531,8 @@ function promote(root, input = {}) {
       if (has.status === 0 && String(has.stdout || '').trim()) {
         rangeBase = remoteRef;
         const behind = Number(String((git(['rev-list', '--count', `refs/heads/${base}..${remoteRef}`]).stdout) || '').trim()) || 0;
-        if (behind > 0) warnings.push(`a branch local ${base} está ${behind} commit(s) atrás de ${remoteRef} — o check-origin usa ${remoteRef}..HEAD`);
+        // oxespace 29/11: informational only — the range already uses the remote ref, nothing is wrong
+        if (behind > 0) notes.push(`main local ${behind} commit(s) atrás de ${remoteRef}; o check-origin já usa ${remoteRef}..HEAD`);
       }
     }
   }
@@ -567,6 +579,7 @@ function promote(root, input = {}) {
       origin,
       range_base: rangeBase,
       warnings,
+      notes,
     };
   }
   if (origin && origin.ok === false && !input.force) {
