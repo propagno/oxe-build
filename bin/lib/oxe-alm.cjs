@@ -205,17 +205,57 @@ function almDoctor(cfg, options = {}) {
  * keep the revoked one and Jira answers 404. Names (never values) of the credential vars whose process value differs
  * from the User-scope one. Only for the real process env on Windows (or an injected `userEnv(name)` reader).
  */
+/** Reads one variable of the Windows User scope (HKCU\Environment); null when absent or unreadable. */
+function readUserEnvVar(name) {
+  const r = require('child_process').spawnSync('reg', ['query', 'HKCU\\Environment', '/v', name], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  if (r.status !== 0) return null;
+  const m = new RegExp(`^\\s*${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.*)$`, 'mi').exec(String(r.stdout || ''));
+  return m ? m[1].trim() : null;
+}
+
+// One registry read per variable per process (oxespace 29/11, item 10)
+const userEnvCache = new Map();
+function cachedUserEnvVar(name) {
+  if (!userEnvCache.has(name)) {
+    let v = null;
+    try { v = readUserEnvVar(name); } catch { v = null; }
+    userEnvCache.set(name, v);
+  }
+  return userEnvCache.get(name);
+}
+
+/**
+ * oxespace 29/11 (item 10): the credentials are read at call time. When the caller passes no env (the real
+ * process.env) on Windows, a User-scope value that differs from the process one wins, so a token renewed after this
+ * terminal opened is the one sent. An explicit `options.env` (tests, SDK) is used as is. `options.userEnv(name)`
+ * injects the reader (tests); without it the registry is read once per variable per process. Falls back silently.
+ */
+function credentialEnv(names, options = {}) {
+  if (options.env) return options.env;
+  const reader = typeof options.userEnv === 'function'
+    ? options.userEnv
+    : (options.platform || process.platform) === 'win32' ? cachedUserEnvVar : null;
+  if (!reader) return process.env;
+  let out = null;
+  for (const name of names) {
+    let user = null;
+    try { user = reader(name); } catch { user = null; }
+    if (user != null && user !== '' && String(user) !== String(process.env[name] ?? '')) {
+      if (!out) out = { ...process.env };
+      out[name] = String(user);
+    }
+  }
+  return out || process.env;
+}
+
+const jiraCredNames = (cfg) => [cfg.p.site_env || 'JIRA_SITE', cfg.p.email_env || 'JIRA_EMAIL', cfg.p.token_env || 'JIRA_API_TOKEN'];
+
 function staleCredentialNames(credEnv) {
   if (!credEnv || !Array.isArray(credEnv.names)) return [];
   const reader = typeof credEnv.userEnv === 'function'
     ? credEnv.userEnv
     : process.platform === 'win32' && credEnv.env === process.env
-      ? (name) => {
-        const r = require('child_process').spawnSync('reg', ['query', 'HKCU\\Environment', '/v', name], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
-        if (r.status !== 0) return null;
-        const m = new RegExp(`^\\s*${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.*)$`, 'mi').exec(String(r.stdout || ''));
-        return m ? m[1].trim() : null;
-      }
+      ? readUserEnvVar
       : null;
   if (!reader) return [];
   const out = [];
@@ -557,7 +597,7 @@ function queueProvider(cfg) {
 
 /** A raw Jira REST context ({ request(method, url, body), site }) with the same auth, retries and backoff. */
 function jiraRest(cfg, options = {}) {
-  const env = options.env || process.env;
+  const env = credentialEnv(jiraCredNames(cfg), options);
   const site = String(env[cfg.p.site_env || 'JIRA_SITE'] || '').replace(/\/+$/, '');
   const auth = Buffer.from(`${env[cfg.p.email_env || 'JIRA_EMAIL']}:${env[cfg.p.token_env || 'JIRA_API_TOKEN']}`).toString('base64');
   const c = { http: options.http || fetchHttp, sleep: options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))), retries: options.retries, readOnly: isDry(cfg, options), credEnv: { env, names: [cfg.p.email_env || 'JIRA_EMAIL', cfg.p.token_env || 'JIRA_API_TOKEN'], userEnv: options.userEnv }, headers: { Authorization: `Basic ${auth}`, Accept: 'application/json', 'Content-Type': 'application/json' } };
@@ -587,7 +627,7 @@ function provider(cfg, options = {}) {
   if (cfg.provider === 'gitlab-issues') {
     return require('./oxe-alm-vcs.cjs').gitlabIssuesProvider(cfg, { ...options, readOnly: isDry(cfg, options) });
   }
-  const env = options.env || process.env;
+  const env = cfg.provider === 'jira' ? credentialEnv(jiraCredNames(cfg), options) : (options.env || process.env);
   const ctx = { http: options.http || fetchHttp, sleep: options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))), retries: options.retries, readOnly: isDry(cfg, options), userEnv: options.userEnv };
   return cfg.provider === 'jira' ? jiraProvider(cfg, env, ctx) : azureProvider(cfg, env, ctx);
 }
@@ -1296,7 +1336,7 @@ async function relateItems(programDir, cfg, refOrKey, others, options = {}) {
   let current = [];
   if (cfg.provider === 'jira' && typeof prov.read === 'function') {
     try {
-      const r = await (options.rest || jiraRest(cfg, options)).request('GET', `${String((options.env || process.env)[cfg.p.site_env || 'JIRA_SITE'] || '').replace(/\/+$/, '')}/rest/api/3/issue/${item.key}?fields=issuelinks`);
+      const r = await (options.rest || jiraRest(cfg, options)).request('GET', `${String(credentialEnv(jiraCredNames(cfg), options)[cfg.p.site_env || 'JIRA_SITE'] || '').replace(/\/+$/, '')}/rest/api/3/issue/${item.key}?fields=issuelinks`);
       current = ((r && r.fields && r.fields.issuelinks) || []).map((l) => (l.outwardIssue || l.inwardIssue || {}).key).filter(Boolean);
     } catch { current = []; }
   }
@@ -1353,4 +1393,4 @@ function keyFor(programDir, cfg, phase, taskId) {
   return l.key;
 }
 
-module.exports = { almConfig, checkConfig, almDoctor, jiraRest, isWriter, writerError, withWriteLock, comment, provider, readQueue, pendingOps, enqueue, ack, dropEnsure, push, almPush: push, sync, move, almMove: move, stagesFromEvents, reportDefect, almDefect: reportDefect, links, addLink, readState, keyFor, refLabel, taskRef, oldRefs, perPhase, STAGES, STAGE_INFO, STAGE_ALIASES, canonStage, adf, request, isDry, warnApply, resolveItem, linkPr, labelItem, relateItems, setItemVersion, setItemSummary, supersede, moveForward, stageAtOrPast, addPending, listPending, applyPending, pendingFile };
+module.exports = { almConfig, checkConfig, almDoctor, credentialEnv, jiraRest, isWriter, writerError, withWriteLock, comment, provider, readQueue, pendingOps, enqueue, ack, dropEnsure, push, almPush: push, sync, move, almMove: move, stagesFromEvents, reportDefect, almDefect: reportDefect, links, addLink, readState, keyFor, refLabel, taskRef, oldRefs, perPhase, STAGES, STAGE_INFO, STAGE_ALIASES, canonStage, adf, request, isDry, warnApply, resolveItem, linkPr, labelItem, relateItems, setItemVersion, setItemSummary, supersede, moveForward, stageAtOrPast, addPending, listPending, applyPending, pendingFile };
