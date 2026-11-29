@@ -496,6 +496,7 @@ Defina `profile` em `.oxe/config.json`:
 | `fast` | manutenção de baixo risco | menos discussão e verificação rápida |
 | `strict` | segurança, API pública, dados e releases | discussão, verificação profunda e UAT |
 | `legacy` | brownfield e stacks pouco conhecidas | investigação e verificação thorough |
+| `lean` | contrato fechado, time que quer menos cerimônia | os mesmos testes congelados, gates e sign-off; plano = testes + arquivo de papel (`oxe-cc plan build`), workflows `oxe/workflows/lean/`, `phase close` fecha a fase sem agente |
 
 ```json
 {
