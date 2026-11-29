@@ -168,6 +168,26 @@ function createAlmRefineRuntime(deps) {
       return { provider: cfg ? cfg.provider : 'none', transport: cfg ? cfg.transport : null, ops: lib.pendingOps(programDir) };
     }
     if (!cfg) throw new Error('ALM não configurado: defina "alm": { "provider": "jira" | "azure-devops", … } no .oxe/config.json (sem ALM, o OXE segue normalmente)');
+    if (options.action === 'search') {
+      // 1.23.1 (oxespace 29/11): read-only lookup before an intake. Plain text → summary/description of this project;
+      // something that reads like JQL (field = / ~ / in / order by) → that JQL, scoped to this project.
+      const q = String(options.query || '').trim();
+      if (q.length < 2) throw new Error('uso: oxe-cc alm search "<texto ou JQL>" [--max 20] [--json]');
+      if (problems.length) throw new Error(`ALM: ${problems.join('; ')}`);
+      if (cfg.provider !== 'jira') throw new Error(`${cfg.provider}: alm search ainda não suportado (só Jira)`);
+      const prov = lib.provider(cfg, { http: options.http, env, sleep: options.sleep, readOnly: true });
+      if (prov.deferred) throw new Error('alm search lê o quadro pela API REST; com alm.transport "mcp", consulte pela ferramenta MCP da sessão');
+      const looksJql = /(\b[a-z][\w.]*\s*(=|!=|~|!~|\bin\b|\bnot in\b|>|<))|\border\s+by\b/i.test(q);
+      const esc = (t) => t.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const scoped = looksJql ? q.replace(/\border\s+by\b[\s\S]*$/i, '').trim() : null;
+      const order = looksJql ? ((/\border\s+by\b[\s\S]*$/i.exec(q) || [''])[0] || 'ORDER BY updated DESC') : 'ORDER BY updated DESC';
+      const jql = looksJql
+        ? `project = "${cfg.p.project}"${scoped ? ` AND (${scoped})` : ''} ${order}`
+        : `project = "${cfg.p.project}" AND text ~ "${esc(q)}" ORDER BY updated DESC`;
+      const max = Math.max(1, Math.min(200, Number(options.max) || 20));
+      const cards = await prov.searchByJql(jql, { max });
+      return { query: q, jql, count: cards.length, cards };
+    }
     if (options.action === 'list') {
       const states = String(options.state || '').split(',').map((s) => s.trim()).filter(Boolean);
       if (!states.length) throw new Error('uso: oxe-cc alm list --state "<estado do quadro>"[,…] [--with-prs] [--json]');

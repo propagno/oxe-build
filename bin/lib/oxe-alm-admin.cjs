@@ -140,6 +140,15 @@ async function intake(rest, cfg, input, ctx) {
     const lint = input.fromText ? refine.lintSpec(input.fromText, kind) : null;
     return { ref, planned: { type: types[kind], summary, labels, epic: input.epic || null, version: input.version || null, priority: priority || null, description_lines: body.split('\n').length, ...(typeNote ? { type_note: typeNote } : {}) },...(lint ? { lint: { ok: lint.ok, errors: lint.errors, warnings: lint.warnings, criteria: lint.criteria.length, needs_info: lint.needs_info } } : {}), offline: Boolean(input.offline) };
   }
+  // 1.23.1 (oxespace 29/11, OXE-565): the dry run reported a lint failure and the --apply created the card anyway.
+  // The apply runs the same lint and refuses on failure; --force-lint creates it knowingly.
+  // Only a file written as a spec (acceptance criteria, or "A confirmar" marks) is held to the lint; a free description
+  // (a study, a report) is still taken as it is.
+  const specLike = input.fromText && (/^#{1,4}\s*Crit[ée]rios de aceite/im.test(input.fromText) || refine.TBC_RE.test(input.fromText));
+  if (specLike && !input.forceLint) {
+    const lintApply = refine.lintSpec(input.fromText, kind);
+    if (!lintApply.ok) throw new Error(`o arquivo não passa no lint do refine (${lintApply.errors.length} erro(s)): ${lintApply.errors.slice(0, 3).join(' · ')}${lintApply.errors.length > 3 ? ' …' : ''} — corrija e rode de novo, ou passe --force-lint para criar mesmo assim`);
+  }
   const found = await rest.request('GET', `${rest.site}/rest/api/3/search/jql?jql=${encodeURIComponent(`project = "${cfg.p.project}" AND labels = "${label}"`)}&fields=summary&maxResults=1`);
   if (found && found.issues && found.issues[0]) {
     alm.addLink(ctx.programDir, { ref, key: found.issues[0].key, kind, provider: 'jira', intake: true });

@@ -46,13 +46,14 @@ function createAlmCommandRegistry(deps = {}) {
         status: ['oxe-cc alm status', 'provedor, transporte, itens ligados, pendências e fila do MCP', 'oxe-cc alm status'],
         doctor: ['oxe-cc alm doctor', 'só leitura: credenciais, projeto, cada etapa de alm.states existe no Jira e as colunas do quadro estão na ordem', 'oxe-cc alm doctor'],
         priority: ['oxe-cc alm priority <CHAVE> <nome> [--dry-run]', 'troca a prioridade de um card (validada contra as prioridades do Jira, conferida por GET; só o escritor)', 'oxe-cc alm priority OXE-292 High'],
-        intake: ['oxe-cc alm intake --type story|task|bug|epic --summary "…" [--epic OXE-n] [--version 1.5.2] [--labels a,b] [--from <arquivo.md|url>] [--ref <id>] [--priority <nome>] [--no-program-labels] [--dry-run]', 'item novo fora do PRD/PLAN (estudo, pedido, bug de HML): nasce na primeira coluna com o esqueleto do tipo, vai para o registro e é conferido por GET (só o escritor). Por padrão leva os rótulos do programa ativo (alm.labels e ref-<alm.program>-<ref>); --no-program-labels deixa só ref-<ref> e os de --labels, para um card que não é do programa', 'oxe-cc alm intake --type bug --summary "A lateral pisca no Windows" --epic OXE-5 --version 1.5.2 --dry-run'],
+        intake: ['oxe-cc alm intake --type story|task|bug|epic --summary "…" [--epic OXE-n] [--version 1.5.2] [--labels a,b] [--from <arquivo.md|url>] [--ref <id>] [--priority <nome>] [--no-program-labels] [--force-lint] [--dry-run]', 'item novo fora do PRD/PLAN (estudo, pedido, bug de HML): nasce na primeira coluna com o esqueleto do tipo, vai para o registro e é conferido por GET (só o escritor). Por padrão leva os rótulos do programa ativo (alm.labels e ref-<alm.program>-<ref>); --no-program-labels deixa só ref-<ref> e os de --labels, para um card que não é do programa', 'oxe-cc alm intake --type bug --summary "A lateral pisca no Windows" --epic OXE-5 --version 1.5.2 --dry-run'],
         push: ['oxe-cc alm push [--stories-only|--tasks-only] [--dry-run] [--rebuild-ledger] [--first-push]', 'histórias do PRD e tarefas do PLAN viram itens, sem duplicar; com stories_source "alm" só liga a cards existentes', 'oxe-cc alm push --tasks-only --dry-run'],
         sync: ['oxe-cc alm sync [--dry-run]', 'move os itens pelas etapas do ciclo (eventos do OXE), nunca para trás', 'oxe-cc alm sync --dry-run'],
         move: ['oxe-cc alm move <US-n|Tn|chave> <etapa> [--comment "…"] [--apply]', 'move um item à mão (etapas: intake grooming refinement ready in_progress review verified queued integrated staging accepted released)', 'oxe-cc alm move OXE-20 review --comment "PR #801"'],
         label: ['oxe-cc alm label <chave> [--add <rótulo>[,<rótulo>]] [--remove <rótulo>[,<rótulo>]] --apply', 'acrescenta ou tira rótulos de um card (ex.: guarda-chuva, needs-info respondido), sem repetir', 'oxe-cc alm label OXE-189 --remove needs-info --apply'],
         link: ['oxe-cc alm link <US-n|Tn> <chave> · oxe-cc alm link <chave> --pr <n> [--repo <url>] --apply · oxe-cc alm link <chave> --relates <chave>[,<chave>] --apply', 'liga um ref do OXE a um item que já existe; com --pr, liga o card ao PR que o entregou (link remoto no Jira, hyperlink no Azure; repositório de alm.docs.repo)', 'oxe-cc alm link OXE-11 --pr 771 --apply'],
         comment: ['oxe-cc alm comment <ref|chave> (--text "…" | --text-file <arquivo.md>) [--apply | --dry-run]', 'comenta num item (vale também para sessões que só leem; numa sessão leitora vira pedido para o escritor). --text-file lê o texto em UTF-8, sem depender das aspas e da página de código do shell', 'oxe-cc alm comment OXE-20 --text "visto na revisão" --apply'],
+        search: ['oxe-cc alm search "<texto ou JQL>" [--max 20] [--json]', 'só leitura: procura cards do projeto antes de um intake (duplicata). Texto livre busca em título e descrição; o que parece JQL (campo = / ~ / in / order by) vira JQL restrita a este projeto', 'oxe-cc alm search "lateral pisca"'],
         defect: ['oxe-cc alm defect --title "…" --origin <US-n|Fn-Tn> [--cr CR-n] [--ref BUG-n]', 'defeito depois do deploy, ligado à origem e ao CR', 'oxe-cc alm defect --title "não chega offline" --origin US-1 --cr CR-4'],
         queue: ['oxe-cc alm queue [--json]', 'transporte MCP: a fila de operações que o agente executa', 'oxe-cc alm queue --json'],
         ack: ['oxe-cc alm ack <id> [--key <chave>] [--error "…"]', 'transporte MCP: confirma (ou registra a falha de) uma operação da fila', 'oxe-cc alm ack ensure:US-1 --key OXE-48'],
@@ -100,6 +101,8 @@ function createAlmCommandRegistry(deps = {}) {
         else if (a === '--dry-run') o.dryRun = true;
         else if (a === '--apply') o.apply = true;
         else if (a === '--no-program-labels' && action === 'intake') o.noProgramLabels = true;
+        // 1.23.1: the apply re-runs the refine lint of --from and refuses on failure; this creates the card anyway
+        else if (a === '--force-lint' && action === 'intake') o.forceLint = true;
         else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
         else if (['--type', '--summary', '--epic', '--version', '--labels', '--from', '--ref', '--release-date', '--priority'].includes(a) && argv[i + 1]) o[a === '--release-date' ? 'releaseDate' : a.slice(2)] = String(argv[++i]);
         else if (!a.startsWith('-') && action === 'version' && !o.name && !fs.existsSync(a)) o.name = a;
@@ -232,7 +235,7 @@ function createAlmCommandRegistry(deps = {}) {
     }
 
     if (command === 'alm') {
-      const SUBS = ['status', 'push', 'sync', 'move', 'link', 'label', 'version', 'summary', 'supersede', 'pending', 'defect', 'comment', 'queue', 'ack', 'pr-merged', 'list'];
+      const SUBS = ['status', 'push', 'sync', 'move', 'link', 'label', 'version', 'summary', 'supersede', 'pending', 'defect', 'comment', 'queue', 'ack', 'pr-merged', 'list', 'search'];
       const sub = SUBS.includes(argv[0]) ? argv[0] : 'status';
       const o = { dir: process.cwd(), json: false, dryRun: false };
       const positional = [];
@@ -247,6 +250,7 @@ function createAlmCommandRegistry(deps = {}) {
         else if (a === '--first-push') o.firstPush = true;
         else if (a === '--with-prs') o.withPrs = true;
         else if (a === '--state' && argv[i + 1] != null) o.state = String(argv[++i]);
+        else if (a === '--max' && sub === 'search' && argv[i + 1]) o.max = Number(argv[++i]);
         else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
         // the worktree whose .oxe/config.json has the "alm" block (default: inherited as `quick` does)
         else if (a === '--alm-dir' && argv[i + 1]) o.almDir = path.resolve(argv[++i]);
@@ -282,6 +286,8 @@ function createAlmCommandRegistry(deps = {}) {
       // alm pr-merged 871 / alm list "Na main": a PR number and a board state, not a folder (R42)
       else if (sub === 'pr-merged' && positional[0] && /^#?\d+$/.test(positional[0])) { if (!o.pr) o.pr = positional[0]; }
       else if (sub === 'list' && positional[0]) { if (!o.state) o.state = positional[0]; }
+      // 1.23.1: alm search "<texto ou JQL>" — read-only, the words are the query (not a folder)
+      else if (sub === 'search' && positional[0]) { o.query = positional.join(' '); }
       else if (positional[0]) o.dir = path.resolve(positional[0]);
       if (sub === 'move' && (!o.ref || !o.stage)) { console.error(`${red}Uso:${reset} oxe-cc alm move <US-n|Tn|chave> <intake|grooming|refinement|ready|in_progress|review|verified|queued|integrated|staging|accepted|released> [--comment "…"]`); process.exit(1); }
       try {
@@ -311,6 +317,10 @@ function createAlmCommandRegistry(deps = {}) {
           for (const e of out.errors || []) console.log(`  ${red}✗${reset} ${e}`);
           if (out.dry_run) console.log(`  ${dim}ensaio: nada foi gravado no ALM. Para gravar: oxe-cc alm pr-merged --pr ${out.pr} --apply${reset}`);
           if ((out.errors || []).length) process.exitCode = 1;
+        } else if (sub === 'search') {
+          console.log(`  ${out.count} card(s) · ${dim}${out.jql}${reset}`);
+          for (const card of out.cards) console.log(`  ${card.key}  ${card.status || '—'}  ${card.summary}${card.labels.length ? ` ${dim}[${card.labels.join(', ')}]${reset}` : ''}`);
+          if (!out.count) console.log(`  ${dim}nenhum card — sem duplicata aparente${reset}`);
         } else if (sub === 'list') {
           console.log(`  ${out.count} card(s) em ${out.states.join(', ')}`);
           for (const card of out.cards) {

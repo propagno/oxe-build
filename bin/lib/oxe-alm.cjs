@@ -325,6 +325,21 @@ function jiraProvider(cfg, env, ctx) {
       }
       return out;
     },
+    // 1.23.1 (oxespace 29/11): `alm search` — read-only, to look for a duplicate before an intake
+    async searchByJql(jql, { max = 50 } = {}) {
+      const out = [];
+      let token = null;
+      for (let page = 0; page < 10 && out.length < max; page += 1) {
+        const r = await request(c, 'GET', `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,labels,issuetype&maxResults=${Math.min(100, max)}${token ? `&nextPageToken=${encodeURIComponent(token)}` : ''}`);
+        for (const i of (r && r.issues) || []) {
+          const f = i.fields || {};
+          out.push({ key: i.key, summary: f.summary || '', status: f.status ? f.status.name : null, type: f.issuetype ? f.issuetype.name : null, labels: f.labels || [], url: keyUrl(i.key) });
+        }
+        token = r && r.nextPageToken ? r.nextPageToken : null;
+        if (!token || (r && r.isLast)) break;
+      }
+      return out.slice(0, max);
+    },
     async findByLabel(label) {
       const jql = `project = "${project}" AND labels = "${label}"`;
       const r = await request(c, 'GET', `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status&maxResults=2`);
