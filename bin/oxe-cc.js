@@ -33,6 +33,7 @@ const { createOpsCommandRegistry } = require(path.join(__dirname, 'lib', 'comman
 const { createSpecProgramCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'spec-program-commands.cjs'));
 const { createPlanCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'plan-commands.cjs'));
 const { createShipGrillCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'ship-grill-commands.cjs'));
+const { createLanesReleaseCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'lanes-release-commands.cjs'));
 const { createAlmCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'alm-commands.cjs'));
 const { FALL_THROUGH } = require(path.join(__dirname, 'lib', 'oxe-command-registry.cjs'));
 
@@ -1770,6 +1771,8 @@ ${cyan}oxe-cc${reset} — instala workflows OXE (núcleo .oxe/ + integrações: 
   npx oxe-cc grill <start|ask|answer|…|close> · spec check|approve · status --journey
   npx oxe-cc ship <status [--pr n|--card KEY|--repo] [--comment --apply]|known-failure|check-origin> [--help]
                                               entrega: CI por PR/card/repositório, falhas conhecidas do repositório, origem dos commits
+  npx oxe-cc lanes <register|list|conflicts|budget|ci-dispatched> [--help]   lanes paralelas: arquivos, conflitos entre branches, orçamento de CI
+  npx oxe-cc release status <versão> [--json]   o que falta para a tag: cards release-blocker, PRs, CI, trem, follow-ups
   npx oxe-cc quick <KEY> "<objetivo>" · quick commit -m "…" · quick done --verify "<cmd>" [--help]
                                               quick com registro verificável (.oxe/quick/), trailers OXE-Quick/OXE-Card, card no ALM
   npx oxe-cc workflow path <slug> · workflow list   o workflow do pacote instalado (para repositório sem .oxe/workflows)
@@ -4716,6 +4719,7 @@ async function main() {
     argv[0] === 'acceptance-audit' ||
     argv[0] === 'release-readiness' ||
     argv[0] === 'release-finalize' ||
+    argv[0] === 'lanes' ||
     argv[0] === 'onboard' ||
     argv[0] === 'agents' ||
     argv[0] === 'reevaluate' ||
@@ -4733,7 +4737,7 @@ async function main() {
   } else if (argv[0] && /^[a-z][a-z-]*$/.test(argv[0]) && !fs.existsSync(argv[0])) {
     // 1.21.2 (OXB-G10): a word that is no command used to fall into the install with exit 0 — "oxe-cc quick --help"
     // printed the install help. It is an error now, with the closest command or the workflow it names.
-    const KNOWN = ['doctor', 'status', 'onboard', 'agents', 'reevaluate', 'mcp', 'primer', 'deliver', 'gc', 'resume', 'init-oxe', 'context', 'dashboard', 'events', 'map', 'runtime', 'azure', 'uninstall', 'update', 'capabilities', 'plugins', 'plan', 'spec', 'program', 'phase', 'policy', 'decision', 'prd', 'grill', 'ship', 'trace', 'rfc', 'alm', 'review', 'docs', 'eval', 'design', 'release', 'customize', 'state', 'guards', 'verify', 'install', 'member', 'queue', 'quick', 'workflow', 'report', 'change', 'session', 'gc-worktrees', 'worktree', 'preflight', 'sync', 'acceptance-audit', 'release-readiness', 'release-finalize'];
+    const KNOWN = ['doctor', 'status', 'onboard', 'agents', 'reevaluate', 'mcp', 'primer', 'deliver', 'gc', 'resume', 'init-oxe', 'context', 'dashboard', 'events', 'map', 'runtime', 'azure', 'uninstall', 'update', 'capabilities', 'plugins', 'plan', 'spec', 'program', 'phase', 'policy', 'decision', 'prd', 'grill', 'ship', 'trace', 'rfc', 'alm', 'review', 'docs', 'eval', 'design', 'release', 'customize', 'state', 'guards', 'verify', 'install', 'member', 'queue', 'quick', 'workflow', 'report', 'change', 'session', 'gc-worktrees', 'worktree', 'preflight', 'sync', 'acceptance-audit', 'release-readiness', 'release-finalize', 'lanes'];
     const WORKFLOWS = { execute: '/oxe-execute (ou oxe-cc runtime execute)', discuss: '/oxe-discuss', scan: '/oxe-scan', debug: '/oxe-execute --debug', retro: '/oxe-retro', next: '/oxe-next (ou oxe-cc status)', oxe: '/oxe' };
     const word = argv[0];
     const dist = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j += 1) d[0][j] = j; for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
@@ -5435,6 +5439,10 @@ async function main() {
     console.log(file);
     return;
   }
+
+  // 1.23.1: lanes (lane coordination) and release status (release readiness board); other release subcommands fall through
+  const lanesReleaseDispatch = await createLanesReleaseCommandRegistry({ colors: { red, yellow, green, dim, reset }, oxeOperational }).dispatch(command, argv);
+  if (lanesReleaseDispatch.handled && lanesReleaseDispatch.result !== FALL_THROUGH) return;
 
   // 1.22.1 (OXB-221-08): extracted operational commands (acceptance-audit, release-readiness, release-finalize, preflight, sync, gc-worktrees, worktree, session, quick)
   const opsRegistry = createOpsCommandRegistry({
