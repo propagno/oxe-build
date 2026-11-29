@@ -467,6 +467,9 @@ function parseInstallArgs(argv) {
     else if (a === '--copilot-cli') { out.copilotCli = true; out.claudeOnly = false; out.copilotCliExplicit = true; }
     else if (a === '--claude') { out.copilotCli = true; if (!out.copilotCliExplicit) out.claudeOnly = true; }
     else if (a === '--all-agents') out.allAgents = true;
+    // 1.23.1: the Claude install puts two narrow hooks in the project; each can be left out
+    else if (a === '--no-origin-guard') out.noOriginGuard = true;
+    else if (a === '--no-approval-guard') out.noApprovalGuard = true;
     else if (a === '--opencode') out.agentOpenCode = true;
     else if (a === '--gemini') out.agentGemini = true;
     else if (a === '--codex') out.agentCodex = true;
@@ -1901,6 +1904,7 @@ ${green}Opções da instalação:${reset}
   --copilot      Instala GitHub Copilot VS Code no workspace: .github/copilot-instructions.md + .github/prompts/
   --copilot-vscode  Alias explícito de --copilot
   --claude       Claude Code: commands + agents em ~/.claude (ou .claude/ com --ide-local) — mesmo que --copilot-cli
+                 com --ide-local, põe em .claude/settings.json dois hooks: a guarda de origem (Stop) e as aprovações só pela pessoa (PreToolUse); --no-origin-guard / --no-approval-guard deixam de fora
   --copilot-cli  Skills em ~/.copilot/skills (/oxe, /oxe-scan, …) + cópia legado em ~/.claude/commands e ~/.copilot/commands
                    (subconjunto de --all-agents)
   --all-agents   Cursor+Copilot + CLIs + OpenCode, Gemini (TOML), Codex, Windsurf, Antigravity
@@ -2100,7 +2104,11 @@ function runInstall(opts) {
       // signoff / --accept-*; what the person runs (or `!` in Claude Code) never passes through it.
       if (opts.ideLocal && !opts.dryRun) {
         try {
-          const g = require('./lib/oxe-guard.cjs').ensureApprovalGuard(target);
+          const og = opts.noOriginGuard ? null : require('./lib/oxe-guard.cjs').ensureOriginGuard(target);
+          if (og && og.changed) console.log(`  ${c ? green : ''}✓${c ? reset : ''} ${c ? dim : ''}guarda de origem (código sem tarefa, quick ou CR não encerra a sessão): hook Stop em${c ? reset : ''} ${c ? cyan : ''}${og.file}${c ? reset : ''}`);
+        } catch { /* opcional */ }
+        try {
+          const g = opts.noApprovalGuard ? { changed: false } : require('./lib/oxe-guard.cjs').ensureApprovalGuard(target);
           if (g.changed) console.log(`  ${c ? green : ''}✓${c ? reset : ''} ${c ? dim : ''}aprovações só pela pessoa: hook PreToolUse em${c ? reset : ''} ${c ? cyan : ''}${g.file}${c ? reset : ''}`);
         } catch { /* opcional */ }
       }

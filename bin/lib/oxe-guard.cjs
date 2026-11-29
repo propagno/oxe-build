@@ -235,6 +235,33 @@ function ensureApprovalGuard(projectDir, { remove = false } = {}) {
   return { changed: true, file };
 }
 
+/**
+ * 1.23.1 (bench 29/11/2026): a change request typed into `/oxe` was implemented straight in the conversation — no
+ * CR, no commit, a frozen test edited — although the router workflow forbids it in its first lines. A rule in a
+ * prompt is advice; the origin guard (a Stop hook, `oxe-origin-guard.cjs`) is not, and in the lean bench v2 it turned
+ * the same request into CR + quick + commit. It shipped only with `--claude-guards`; this puts it with the Claude
+ * install too. Idempotent; keeps every other Stop hook; `remove` takes it out.
+ * @returns {{ changed: boolean, file: string }}
+ */
+function ensureOriginGuard(projectDir, { remove = false } = {}) {
+  const file = path.join(projectDir, '.claude', 'settings.json');
+  let settings = {};
+  try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { settings = {}; }
+  const stop = settings.hooks && Array.isArray(settings.hooks.Stop) ? settings.hooks.Stop : [];
+  const ours = (h) => h && Array.isArray(h.hooks) && h.hooks.some((x) => String((x && x.command) || '').includes('oxe-origin-guard.cjs'));
+  const rest = stop.filter((h) => !ours(h));
+  const slash = (p) => p.split(path.sep).join('/');
+  const command = `node "${slash(path.join(__dirname, 'oxe-origin-guard.cjs'))}" --project "${slash(path.resolve(projectDir))}"`;
+  const next = remove ? rest : [...rest, { hooks: [{ type: 'command', command }] }];
+  if (JSON.stringify(next) === JSON.stringify(stop)) return { changed: false, file };
+  settings.hooks = { ...(settings.hooks || {}), Stop: next };
+  if (!settings.hooks.Stop.length) delete settings.hooks.Stop;
+  if (!Object.keys(settings.hooks).length) delete settings.hooks;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+  return { changed: true, file };
+}
+
 if (require.main === module) main();
 
-module.exports = { decide, humanOnly, HUMAN_ONLY, ensureApprovalGuard, shellPaths, writeTargetsOfShell, globRe, findProjectRoot };
+module.exports = { decide, humanOnly, HUMAN_ONLY, ensureApprovalGuard, ensureOriginGuard, shellPaths, writeTargetsOfShell, globRe, findProjectRoot };

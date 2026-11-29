@@ -64,4 +64,20 @@ describe('1.23.1 — aprovações só pela pessoa (hook PreToolUse)', () => {
     spawnSync(process.execPath, [CLI, 'guards', 'uninstall', '--dir', dir], { encoding: 'utf8', env });
     assert.equal(commands().length, 0);
   });
+
+  it('install --claude --ide-local põe também a guarda de origem (Stop), sem duplicar; --no-origin-guard deixa de fora', () => {
+    // bench 29/11: o CR entregue pelo /oxe foi implementado sem tarefa, CR nem commit; a guarda de origem segura isso
+    const env = { ...process.env, OXE_NO_PROMPT: '1' };
+    const stops = (d) => (((JSON.parse(fs.readFileSync(path.join(d, '.claude', 'settings.json'), 'utf8')).hooks || {}).Stop) || []).flatMap((h) => h.hooks.map((x) => x.command));
+    const dir = tmp();
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    for (let i = 0; i < 2; i += 1) spawnSync(process.execPath, [CLI, 'install', '--claude', '--ide-local', '--local', '--dir', dir], { encoding: 'utf8', env });
+    assert.equal(stops(dir).filter((c) => c.includes('oxe-origin-guard.cjs')).length, 1);
+    spawnSync(process.execPath, [CLI, 'guards', 'install', '--claude-guards', '--no-git-hooks', '--dir', dir], { encoding: 'utf8', env });
+    assert.equal(stops(dir).filter((c) => c.includes('oxe-origin-guard.cjs')).length, 1, 'o --claude-guards não duplica');
+    const other = tmp();
+    spawnSync('git', ['init', '-q'], { cwd: other });
+    spawnSync(process.execPath, [CLI, 'install', '--claude', '--ide-local', '--local', '--no-origin-guard', '--dir', other], { encoding: 'utf8', env });
+    assert.equal(stops(other).length, 0);
+  });
 });
