@@ -678,12 +678,12 @@ O pipeline de release (`.github/workflows/release.yml`) roda no push de uma tag 
 
 ### Versões publicadas
 
-Conferido em 28/11/2026 com `npm view oxe-cc versions`, `git tag` e `gh release list`. Só as versões com ✓ na coluna npm podem ser instaladas (`npx oxe-cc@<versão>`). O CHANGELOG marca com **Distribuição** cada versão que não chegou ao npm.
+Conferido em 29/11/2026 com `npm view oxe-cc versions`, `git tag` e `gh release list`. Só as versões com ✓ na coluna npm podem ser instaladas (`npx oxe-cc@<versão>`). O CHANGELOG marca com **Distribuição** cada versão que não chegou ao npm.
 
 | Versão | npm | Tag | GitHub Release | Observação |
 |---|:---:|:---:|:---:|---|
-| 1.23.0 | — | — | — | em preparação na branch `release/1.23.0` |
-| 1.22.2 | ✓ `latest` | ✓ | ✓ | atual |
+| 1.23.0 | ✓ `latest` | ✓ | ✓ | atual; publicada à mão em 29/11 (sem provenance), pois o `publish-npm` do CI pediu OTP |
+| 1.22.2 | ✓ | ✓ | ✓ | |
 | 1.22.1 | — | — | — | interna, entrou na 1.22.2 |
 | 1.22.0 | ✓ | ✓ | ✓ | |
 | 1.21.2 | — | ✓ | ✓ | não publicada no npm |
