@@ -275,6 +275,15 @@ function commit(root, input = {}) {
   if (!rec) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
   const message = String(input.message || '').trim();
   if (message.length < 4) throw new Error('informe a mensagem do commit (-m "<mensagem>")');
+  // oxespace 29/11 (lane T): `quick OXE-554` was refused (OXE-553 open) and the next `quick commit -m "fix: … (OXE-554)"`
+  // went silently under OXE-553's trailers. A subject that names other card keys and not the open quick's is refused.
+  if (rec.key && !input.otherCard) {
+    const subject = message.split(/\r?\n/)[0];
+    const keys = [...new Set((subject.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []).map((k) => k.toUpperCase()))].filter((k) => !/^(CR|US|Q)-/.test(k));
+    if (keys.length && !keys.includes(String(rec.key).toUpperCase())) {
+      throw new Error(`a mensagem cita ${keys.join(', ')}, mas o quick aberto é ${rec.id} (${rec.key}): o commit sairia com os trailers de ${rec.key}. Feche o quick aberto (oxe-cc quick done) e abra o de ${keys[0]}, ou use uma worktree por card; se a menção é proposital, passe --other-card`);
+    }
+  }
   const spawn = input.spawn || spawnSync;
   const originMod = require('./oxe-origin.cjs');
   const git = (args) => {

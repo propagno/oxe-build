@@ -2869,7 +2869,7 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
   if (action === 'status') return { open: q.current(projectRoot) };
   if (action === 'list') return { quicks: q.list(projectRoot, { local: Boolean(options.local) }) };
   if (action === 'commit') {
-    const out = q.commit(projectRoot, { message: options.message, paths: options.paths, all: options.all, dryRun: options.dryRun });
+    const out = q.commit(projectRoot, { message: options.message, paths: options.paths, all: options.all, dryRun: options.dryRun, otherCard: Boolean(options.otherCard) });
     if (!out.dry_run) appendEvent(projectRoot, activeSession, { type: 'QuickCommitted', payload: { id: out.id, sha: out.sha, files: out.files.length } });
     return out;
   }

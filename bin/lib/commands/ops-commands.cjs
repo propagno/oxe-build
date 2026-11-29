@@ -455,7 +455,7 @@ function createOpsCommandRegistry(deps = {}) {
         if (argv.includes('--help') || argv.includes('-h')) {
           console.log(`\n  oxe-cc quick <KEY> "<objetivo>" [--by <papel>] [--replace] [--alm-dir <pasta>] [--no-alm] [--apply|--dry-run] [--plain|--json]
   oxe-cc quick status | trailers | list [--plain|--json]                                                                  o quick aberto, as linhas de trailer, os quicks do projeto
-  oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers
+  oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers
   oxe-cc quick cancel --reason "…" [--evidence <url|caminho>] [--no-alm] [--apply|--dry-run] [--plain|--json]             abandona o quick aberto (nunca "feito"); o card é comentado, não avança
   oxe-cc quick done [--verify "<comando>"] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]                  fecha: commits com OXE-Quick, verificação rodada pelo CLI
   oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY>
@@ -487,6 +487,7 @@ function createOpsCommandRegistry(deps = {}) {
           else if (a === '--draft') o.draft = true;
           else if (a === '--force') o.force = true;
           else if (a === '--all') o.all = true;
+          else if (a === '--other-card') o.otherCard = true;
           else if ((a === '-m' || a === '--message') && argv[i + 1] != null) o.message = String(argv[++i]);
           else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
           else if (a === '--alm-dir' && argv[i + 1]) o.almDir = path.resolve(argv[++i]);

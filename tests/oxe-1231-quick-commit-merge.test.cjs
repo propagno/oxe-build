@@ -100,3 +100,20 @@ describe('quick promote — --body-file e --title no ensaio', () => {
     assert.ok(out.body.endsWith('- run 123 verde'));
   });
 });
+
+// oxespace-00, 29/11 (lane T): with OXE-553 open, `quick commit -m "fix: … (OXE-554)"` went out with OXE-553's trailers.
+describe('quick commit — a mensagem de outro card é recusada', () => {
+  it('assunto que cita outro card e não o do quick aberto: recusa com o caminho; o do próprio card, ou --other-card, passa', () => {
+    const dir = repo();
+    quick.start(dir, { key: 'OXE-553', objective: 'estabilizar o CI da trilha T' });
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+    assert.throws(() => quick.commit(dir, { message: 'fix(ci): outra coisa (OXE-554)', all: true }), /cita OXE-554, mas o quick aberto é .*OXE-553[\s\S]*quick done[\s\S]*worktree por card/);
+    assert.equal(git(dir, 'log', '--oneline').split('\n').length, 1, 'nada commitado');
+    const ok = quick.commit(dir, { message: 'fix(ci): estabiliza (OXE-553)', all: true });
+    assert.match(ok.message, /OXE-Card: OXE-553/);
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'b\n');
+    assert.ok(quick.commit(dir, { message: 'fix(ci): relacionado ao OXE-554', all: true, otherCard: true }).sha);
+    fs.writeFileSync(path.join(dir, 'c.txt'), 'c\n');
+    assert.ok(quick.commit(dir, { message: 'chore: sem chave no assunto', all: true }).sha);
+  });
+});
