@@ -149,6 +149,7 @@ function createLanesReleaseCommandRegistry(deps = {}) {
               if (c.follow_ups && c.follow_ups.length) console.log(`      follow-ups abertos: ${c.follow_ups.map((f) => `${f.key} (${f.relation || '?'}, ${f.status || '?'})`).join(', ')}`);
               // oxespace 30/11: PR state x Jira status category
               if (c.drift) console.log(`      ${yellow}drift:${reset} ${c.drift.text}`);
+              if (c.follow_up_text) console.log(`      ${dim}${c.follow_up_text}${reset}`);
             }
             for (const n of out.notes) console.log(`  ${dim}${n}${reset}`);
             for (const e of out.errors) console.log(`  ${yellow}!${reset} ${e}`);

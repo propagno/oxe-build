@@ -68,7 +68,7 @@ describe('1.23.2 release status — drift between PR and Jira', () => {
     assert.equal(c.drift.blocking, false);
     assert.equal(c.drift.text, 'PR #1306 mergeado, card ainda "Em desenvolvimento"');
     assert.deepEqual(out.drift.map((d) => [d.key, d.kind, d.prs]), [['OXS-1', 'merged_not_done', [1306]], ['OXS-2', 'merged_not_done', [1307]]]);
-    assert.equal(out.drift_summary, '2 cards com drift entre PR e Jira — o sync do Jira pode estar parado (oxe-cc alm doctor)');
+    assert.equal(out.drift_summary, '2 cards com drift entre PR e Jira — pode ser o sync do Jira atrasado: confira com oxe-cc alm doctor (verifica as execuções do jira-sync)');
     assert.ok(jira.calls.every((x) => x.method === 'GET'));
   });
 
@@ -94,7 +94,8 @@ describe('1.23.2 release status — drift between PR and Jira', () => {
     assert.equal(out.ready, false);
     assert.match(out.verdict, /^faltam 3: /);
     assert.equal(out.drift.length, 2);
-    assert.match(out.drift_summary, /^2 cards com drift entre PR e Jira/);
+    // Jira ahead of the code is not a stalled sync: no sync hint
+    assert.equal(out.drift_summary, '2 cards com drift entre PR e Jira');
   });
 
   it('no drift: done + merged, not done + no PR, and a "Parte de" merge alone still blocks without drift', async () => {
@@ -118,7 +119,66 @@ describe('1.23.2 release status — drift between PR and Jira', () => {
     const out = await run(jira, gh, { followUps: false });
     assert.equal(out.cards[0].status_category, null);
     assert.equal(out.cards[0].drift.kind, 'merged_not_done');
-    assert.equal(out.drift_summary, '1 card com drift entre PR e Jira — o sync do Jira pode estar parado (oxe-cc alm doctor)');
+    assert.equal(out.drift_summary, '1 card com drift entre PR e Jira — pode ser o sync do Jira atrasado: confira com oxe-cc alm doctor (verifica as execuções do jira-sync)');
     assert.ok(!jira.calls.some((x) => /\/issue\//.test(x.url)), 'no per-card read with --no-follow-ups');
+  });
+
+  it('a done card closed by a merged "Fecha" PR, with only "Refs"/"Parte de"/bare open PRs, is a follow-up, not drift', async () => {
+    const jira = fakeJira([issue('OXS-10', 'Na main'), issue('OXS-11', 'Na main'), issue('OXS-12', 'Na main'), issue('OXS-13', 'Na main')],
+      { 'OXS-10': 'done', 'OXS-11': 'done', 'OXS-12': 'done', 'OXS-13': 'done' });
+    const gh = fakeGh([
+      { number: 70, title: 'feat: a', body: 'Fecha OXS-10', headRefName: 'a', url: 'u', mergedAt: 'x' },
+      { number: 71, title: 'feat: b', body: 'Fecha OXS-11', headRefName: 'b', url: 'u', mergedAt: 'x' },
+      { number: 72, title: 'feat: c', body: 'Fecha OXS-12', headRefName: 'c', url: 'u', mergedAt: 'x' },
+      { number: 73, title: 'feat: d', body: 'Fecha OXS-13', headRefName: 'd', url: 'u', mergedAt: 'x' },
+    ], {
+      'OXS-10': [{ number: 80, title: 'fix: follow-up', body: 'Refs OXS-10', headRefName: 'f1', headRefOid: 'h', statusCheckRollup: green, labels: [{ name: 'na-fila' }] }],
+      'OXS-11': [{ number: 81, title: 'fix: follow-up', body: 'Parte de OXS-11', headRefName: 'f2', headRefOid: 'h', statusCheckRollup: green, labels: [] }],
+      // only the key in the title, no Fecha line: a reference too
+      'OXS-12': [{ number: 82, title: 'OXS-12 ajuste', body: 'Relates OXS-12', headRefName: 'f3', headRefOid: 'h', statusCheckRollup: green, labels: [] }],
+      // a new PR that CLOSES the card again while it is done: still drift (Jira ran ahead of this PR)
+      'OXS-13': [{ number: 83, title: 'feat: d2', body: 'Fecha OXS-13', headRefName: 'f4', headRefOid: 'h', statusCheckRollup: green, labels: [] }],
+    });
+    const out = await run(jira, gh);
+    const by = Object.fromEntries(out.cards.map((c) => [c.key, c]));
+    for (const [k, n] of [['OXS-10', 80], ['OXS-11', 81], ['OXS-12', 82]]) {
+      assert.equal(by[k].pr_state, 'follow_up', k);
+      assert.equal(by[k].drift, null, k);
+      assert.equal(by[k].open_prs[0].link, 'reference', k);
+      assert.deepEqual(by[k].follow_up_prs, [n]);
+      assert.equal(by[k].follow_up_text, `follow-up PR aberto: #${n}`);
+      assert.equal(by[k].ready, true, `${k}: ${by[k].missing.join('; ')}`);
+    }
+    assert.equal(by['OXS-13'].open_prs[0].link, 'closes');
+    assert.equal(by['OXS-13'].drift.kind, 'done_pr_open');
+    assert.deepEqual(out.drift.map((d) => d.key), ['OXS-13']);
+    // the one real drift is Jira ahead of a PR: no "sync" wording
+    assert.equal(out.drift_summary, '1 card com drift entre PR e Jira');
+    // the cards do not block on their own; each open follow-up PR is its own item
+    assert.equal(out.verdict, 'faltam 4: OXS-13 (#83 aberto (CI verde, fora do trem)), follow-up #80 de OXS-10 (CI verde, na fila do trem), follow-up #81 de OXS-11 (CI verde, fora do trem), follow-up #82 de OXS-12 (CI verde, fora do trem)');
+    assert.deepEqual(out.follow_up_prs, [80, 81, 82]);
+  });
+
+  it('only follow-ups: no drift, no drift summary; one PR referencing two done cards is one item', async () => {
+    const jira = fakeJira([issue('OXS-14', 'Na main'), issue('OXS-16', 'Na main')], { 'OXS-14': 'done', 'OXS-16': 'done' });
+    const fu = { number: 91, title: 'y', body: 'Ref OXS-14, OXS-16', headRefName: 'b', headRefOid: 'h', statusCheckRollup: green, labels: [] };
+    const gh = fakeGh([{ number: 90, title: 'x', body: 'Fecha OXS-14 e OXS-16', headRefName: 'a', url: 'u', mergedAt: 'x' }],
+      { 'OXS-14': [fu], 'OXS-16': [fu] });
+    const out = await run(jira, gh);
+    assert.deepEqual(out.drift, []);
+    assert.equal(out.drift_summary, null);
+    assert.ok(out.cards.every((c) => c.ready && c.pr_state === 'follow_up'));
+    assert.equal(out.ready, false);
+    assert.equal(out.verdict, 'faltam 1: follow-up #91 de OXS-14, OXS-16 (CI verde, fora do trem)');
+  });
+
+  it('a done card whose only merged PR is "Parte de" with a "Refs" PR open is not a follow-up: the open PR still counts', async () => {
+    const jira = fakeJira([issue('OXS-15', 'Na main')], { 'OXS-15': 'done' });
+    const gh = fakeGh([{ number: 92, title: 'x', body: 'Parte de OXS-15', headRefName: 'a', url: 'u', mergedAt: 'x' }],
+      { 'OXS-15': [{ number: 93, title: 'y', body: 'Refs OXS-15', headRefName: 'b', headRefOid: 'h', statusCheckRollup: green, labels: [] }] });
+    const out = await run(jira, gh);
+    assert.equal(out.cards[0].pr_state, 'open');
+    assert.equal(out.cards[0].drift.kind, 'done_pr_open');
+    assert.equal(out.ready, false);
   });
 });
