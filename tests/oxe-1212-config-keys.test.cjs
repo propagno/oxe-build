@@ -26,6 +26,7 @@ const NESTED_ONLY = new Set([
   'command', // ui_verify / checkpoint_related_tests
   'max_files', // checkpoint_related_tests
   'fix_version', // alm
+  'comment_dedupe_minutes', // alm
   'release_version', // alm
   'dry_run', // alm
   'adopt_prefixes', // alm
