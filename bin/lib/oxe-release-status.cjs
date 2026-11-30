@@ -111,12 +111,22 @@ function prStateOf(row) {
   return row.merged_prs.length ? 'merged' : 'none';
 }
 
-function driftOf(row) {
+function driftOf(row, opts = {}) {
   const shown = row.status ? `"${row.status}"` : 'sem status';
   if (row.pr_state === 'merged' && !row.done) {
     const closing = row.merged_prs.filter((p) => p.kind !== 'partial');
     if (!closing.length) return null;
     const prs = closing.map((p) => `#${p.pr}`).join(', ');
+    // oxespace 30/11 (live check of 81a9886): minutes after a merge the card is still "Na fila" because jira-sync runs on
+    // a 15-minute cron (and on PR close). Within release.sync_grace_minutes (default 20) of the latest merge it is the
+    // sync catching up, not drift: said as such, non-blocking, and kept out of the drift list.
+    const graceMs = Math.max(0, Number(opts.graceMinutes != null ? opts.graceMinutes : 20)) * 60_000;
+    const last = Math.max(...closing.map((p) => Date.parse(p.merged_at || '') || 0));
+    const now = opts.now != null ? Number(opts.now) : Date.now();
+    if (graceMs > 0 && last > 0 && now - last < graceMs) {
+      const mins = Math.max(0, Math.round((now - last) / 60_000));
+      return { kind: 'sync_pending', blocking: false, prs: closing.map((p) => p.pr), text: `aguardando o sync do Jira: PR ${prs} mergeado há ${mins} min, card ainda ${shown}` };
+    }
     return { kind: 'merged_not_done', blocking: false, prs: closing.map((p) => p.pr), text: `PR ${prs} mergeado, card ainda ${shown}` };
   }
   if (row.done && (row.pr_state === 'open' || row.pr_state === 'queued')) {
@@ -227,9 +237,9 @@ async function releaseStatus(root, version, options = {}) {
     row.pr_state = prStateOf(row);
     row.follow_up_prs = row.pr_state === 'follow_up' ? row.open_prs.map((p) => p.pr) : [];
     row.follow_up_text = row.follow_up_prs.length ? `follow-up PR aberto: ${row.follow_up_prs.map((n) => `#${n}`).join(', ')}` : null;
-    row.drift = driftOf(row);
+    row.drift = driftOf(row, { graceMinutes: ((config && config.release) || {}).sync_grace_minutes, now: options.now });
     // a merged closing PR with a stale card is a warning, not a "faltam" item: the code is in
-    if (!row.done && !(row.drift && row.drift.kind === 'merged_not_done')) row.missing.push(`status "${row.status || '?'}"`);
+    if (!row.done && !(row.drift && (row.drift.kind === 'merged_not_done' || row.drift.kind === 'sync_pending'))) row.missing.push(`status "${row.status || '?'}"`);
     // a follow-up PR does not hold the card back: the card is done and its closing PR is on main
     if (!row.follow_up_prs.length) for (const p of row.open_prs) row.missing.push(`#${p.pr} aberto (${CI_TXT[p.ci]}, ${GATE_TXT[p.gate]})`);
     if (!row.done && !row.open_prs.length && !row.merged_prs.length) row.missing.push('sem PR');
@@ -261,11 +271,12 @@ async function releaseStatus(root, version, options = {}) {
   const verdict = ready ? 'pronto para a tag'
     : parts.length ? `faltam ${parts.length}: ${parts.join(', ')}${failed ? ` · ${failed}` : ''}`
       : `não dá para afirmar: ${failed}`;
-  const drift = rows.filter((r) => r.drift).map((r) => ({ key: r.key, status: r.status, status_category: r.status_category, pr_state: r.pr_state, ...r.drift }));
+  const syncPending = rows.filter((r) => r.drift && r.drift.kind === 'sync_pending').map((r) => ({ key: r.key, status: r.status, ...r.drift }));
+  const drift = rows.filter((r) => r.drift && r.drift.kind !== 'sync_pending').map((r) => ({ key: r.key, status: r.status, status_category: r.status_category, pr_state: r.pr_state, ...r.drift }));
   const staleBoard = drift.some((d) => d.kind === 'merged_not_done');
   const driftSummary = drift.length ? `${drift.length} ${drift.length === 1 ? 'card' : 'cards'} com drift entre PR e Jira${staleBoard ? ` — ${DRIFT_HINT}` : ''}` : null;
   const followUpPrs = [...new Set(rows.flatMap((r) => r.follow_up_prs))].sort((a, b) => a - b);
-  return { version: v, jql, cards: rows, follow_ups_read: followUpsRead, errors, notes, ready, verdict, drift, drift_summary: driftSummary, follow_up_prs: followUpPrs };
+  return { version: v, jql, cards: rows, follow_ups_read: followUpsRead, errors, notes, ready, verdict, drift, drift_summary: driftSummary, sync_pending: syncPending, follow_up_prs: followUpPrs };
 }
 
 module.exports = { releaseStatus, blockerJql, gateOf, ciState, followUps, prStateOf, driftOf, isFollowUp, DEFAULT_BLOCKER_JQL };

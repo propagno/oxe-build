@@ -224,6 +224,7 @@ Os checks pesados (e2e, build empacotado, Android) rodam no CI do repositório n
 - **`lanes.base`**: a base de `lanes register` (arquivos do diff) e de `lanes conflicts`. O padrão é o primeiro que existir entre `origin/main`, `main` e `master`.
 - O registro das lanes fica em `<git common dir>/oxe/lanes.json`, ao lado das leases de agentes: todas as worktrees do clone veem o mesmo. Uma lane cuja worktree sumiu é podada no próximo `lanes list`.
 - **`release.blocker_jql`**: a JQL dos cards que seguram a tag em `oxe-cc release status <versão>`. `{version}` vira a versão como foi digitada. Sem `project` na JQL, ela é limitada ao projeto do bloco `alm`. O padrão é `fixVersion = "{version}" AND labels = release-blocker`.
+- **`release.sync_grace_minutes`**: por quantos minutos depois do merge um card ainda não movido aparece no `release status` como "aguardando o sync do Jira" em vez de drift. O padrão é 20, porque o jira-sync costuma rodar de 15 em 15 minutos; `0` desliga a janela.
 - **`release.done_states`**: os estados do Jira em que o card conta como entregue. O padrão é Done, Concluído, Closed, Fechado, Resolved, Homologado, Lançado e Released, mais os estados `integrated`, `accepted` e `released` de `alm.states`. A lista configurada substitui tudo isso.
 
 ## Origem dos commits (`origin`)

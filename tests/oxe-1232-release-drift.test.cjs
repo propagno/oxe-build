@@ -182,3 +182,21 @@ describe('1.23.2 release status — drift between PR and Jira', () => {
     assert.equal(out.ready, false);
   });
 });
+
+// oxespace-00, 30/11 (live check of 81a9886): 5 cards showed "drift: PR #1310 mergeado, card ainda Na fila" minutes
+// after the merge; jira-sync runs every 15 min, so that was the sync catching up.
+describe('release status — sync recente não é drift', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z');
+  const row = (mergedAgoMin) => ({ key: 'OXE-1', status: 'Na fila', done: false, pr_state: 'merged', open_prs: [], merged_prs: [{ pr: 1310, kind: 'fixes', merged_at: new Date(now - mergedAgoMin * 60_000).toISOString() }] });
+  it('merge há 5 min → aguardando o sync, não drift', () => {
+    const d = rs.driftOf(row(5), { now });
+    assert.equal(d.kind, 'sync_pending');
+    assert.match(d.text, /aguardando o sync do Jira: PR #1310 mergeado há 5 min, card ainda "Na fila"/);
+  });
+  it('merge há 40 min → drift', () => {
+    assert.equal(rs.driftOf(row(40), { now }).kind, 'merged_not_done');
+  });
+  it('release.sync_grace_minutes 0 desliga a janela', () => {
+    assert.equal(rs.driftOf(row(5), { now, graceMinutes: 0 }).kind, 'merged_not_done');
+  });
+});

@@ -148,7 +148,9 @@ function createLanesReleaseCommandRegistry(deps = {}) {
               for (const p of c.open_prs) console.log(`      aberto #${p.pr}${p.draft ? ' (rascunho)' : ''}  CI ${CI[p.ci]}${p.red.length ? ` (${p.red.join(', ')})` : ''}  gate ${GATE[p.gate]}  ${dim}${p.title}${reset}`);
               if (c.follow_ups && c.follow_ups.length) console.log(`      follow-ups abertos: ${c.follow_ups.map((f) => `${f.key} (${f.relation || '?'}, ${f.status || '?'})`).join(', ')}`);
               // oxespace 30/11: PR state x Jira status category
-              if (c.drift) console.log(`      ${yellow}drift:${reset} ${c.drift.text}`);
+              // oxespace 30/11: a merge minutes ago with the card behind is the sync catching up, not drift
+              if (c.drift && c.drift.kind === 'sync_pending') console.log(`      ${dim}${c.drift.text}${reset}`);
+              else if (c.drift) console.log(`      ${yellow}drift:${reset} ${c.drift.text}`);
               if (c.follow_up_text) console.log(`      ${dim}${c.follow_up_text}${reset}`);
             }
             for (const n of out.notes) console.log(`  ${dim}${n}${reset}`);
