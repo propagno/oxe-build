@@ -251,7 +251,57 @@ function locationOf(root, branch) {
   return { path: top || path.resolve(root), branch: branch || null, main_checkout: main, other_worktrees: Math.max(0, worktrees - 1) };
 }
 
+/**
+ * oxespace-9a 30/11: on a fresh clone with no user.name/user.email anywhere, `quick commit` printed only
+ * "FAIL git commit: Author identity unknown". The effective identity of THIS repository — git config (local, then
+ * global, then system), author.* / committer.* config, and the
+ * GIT_AUTHOR_* / GIT_COMMITTER_* (and EMAIL) env vars, as git itself reads them. The identity is never set nor
+ * copied from anywhere: the message tells the person how.
+ * @returns {string[]} the missing keys ('user.name', 'user.email'); [] when author and committer are both known
+ */
+function identityGap(root, opts = {}) {
+  const spawn = opts.spawn || spawnSync;
+  const env = opts.env || process.env;
+  // one read: `git config --list` in system → global → local order; the last value of a key wins, as with --get
+  const r = spawn('git', ['config', '--list', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, env });
+  const values = new Map();
+  for (const entry of r && r.status === 0 ? String(r.stdout || '').split('\0') : []) {
+    const nl = entry.indexOf('\n');
+    if (nl > 0) values.set(entry.slice(0, nl).toLowerCase(), entry.slice(nl + 1));
+  }
+  const cfg = (k) => String(values.get(k) || '').trim();
+  const has = (v) => Boolean(String(v || '').trim());
+  const userName = cfg('user.name');
+  const userEmail = cfg('user.email');
+  const authorName = has(env.GIT_AUTHOR_NAME) || has(cfg('author.name')) || has(userName);
+  const committerName = has(env.GIT_COMMITTER_NAME) || has(cfg('committer.name')) || has(userName);
+  const authorEmail = has(env.GIT_AUTHOR_EMAIL) || has(cfg('author.email')) || has(userEmail) || has(env.EMAIL);
+  const committerEmail = has(env.GIT_COMMITTER_EMAIL) || has(cfg('committer.email')) || has(userEmail) || has(env.EMAIL);
+  const missing = [];
+  if (!authorName || !committerName) missing.push('user.name');
+  if (!authorEmail || !committerEmail) missing.push('user.email');
+  return missing;
+}
+
+function identityMessage(missing) {
+  return `sem identidade git neste repositório (falta ${missing.join('/')}): rode git config user.name "<nome>" e git config user.email "<email>" (só aqui) ou com --global (todos os repositórios); depois repita o quick commit`;
+}
+
+/** The warning line for `quick <KEY>` / `quick open`: opening does not commit, so it never refuses. null when known. */
+function identityWarning(root, opts = {}) {
+  try {
+    const missing = identityGap(root, opts);
+    return missing.length ? identityMessage(missing) : null;
+  } catch { return null; }
+}
+
 function start(root, input = {}) {
+  const idWarn = identityWarning(root, { env: input.env });
+  const withId = (out) => (idWarn ? { ...out, identity_warning: idWarn } : out);
+  return withId(startQuick(root, input));
+}
+
+function startQuick(root, input = {}) {
   const objective = String(input.objective || '').trim();
   const key = input.key ? String(input.key).toUpperCase() : null;
   if (input.stack && !key) throw new Error('o stack separa os commits pela chave do card: oxe-cc quick open <KEY> "<objetivo>"');
@@ -501,6 +551,11 @@ function commit(root, input = {}) {
   }
   const message = String(input.message || '').trim();
   if (message.length < 4) throw new Error('informe a mensagem do commit (-m "<mensagem>")');
+  // oxespace-9a 30/11: no git identity here → refuse before staging anything, saying how to set it (never set it)
+  if (!input.dryRun) {
+    const missing = identityGap(root, { env: input.env });
+    if (missing.length) throw new Error(identityMessage(missing));
+  }
   // oxespace 29/11 (lane T): `quick OXE-554` was refused (OXE-553 open) and the next `quick commit -m "fix: … (OXE-554)"`
   // went silently under OXE-553's trailers. 1.23.1: the subject's card picks the quick of the stack; two open cards,
   // or a card not open here, are refused (routeMessage)
@@ -883,4 +938,4 @@ function promote(root, input = {}) {
   };
 }
 
-module.exports = { start, done, commit, cancel, promote, switchTo, stackOf, findInStack, routeMessage, subjectKeys, ciEvidence, parseCiRef, verifyText, quicksInRange, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };
+module.exports = { start, done, commit, identityGap, identityWarning, cancel, promote, switchTo, stackOf, findInStack, routeMessage, subjectKeys, ciEvidence, parseCiRef, verifyText, quicksInRange, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };

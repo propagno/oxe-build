@@ -561,6 +561,8 @@ function createOpsCommandRegistry(deps = {}) {
           } else if (action === 'start') {
             console.log(out.dry_run ? `  ${yellow}(simulação)${reset} abriria ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.would_replace ? ` · substituiria ${out.would_replace}` : ''}${out.would_stack ? ` · no stack com ${out.would_stack.join(', ')}` : ''}` : `  ${green}✓${reset} ${out.resumed ? 'retomado' : 'aberto'}: ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.stacked ? ` · stack da branch: ${out.stack.length} quick(s), este é o ativo` : ''}`);
             console.log(`  commits deste quick levam: ${out.trailers.join(' · ')}`);
+            // oxespace-9a 30/11: a quick that cannot commit is not opened silently (opening never refuses for this)
+            if (out.identity_warning) console.log(`  ${yellow}!${reset} ${out.identity_warning}`);
             // oxespace 29/11 (lane D): where the quick was recorded; the main checkout with lane worktrees around is
             // usually the wrong place — the quick attaches to THIS checkout's branch
             if (out.location) {
