@@ -213,3 +213,17 @@ describe('quick — só abre na raiz de uma worktree numa branch', () => {
     assert.equal(quick.start(fresh, { key: 'OXE-583', objective: 'repositório novo sem commits' }).key, 'OXE-583');
   });
 });
+
+// oxespace-00, 30/11 (OXE-585): a --body-file that already says "Fecha OXE-585" got a second "Fecha" line.
+describe('quick promote — --body-file com Fecha não duplica', () => {
+  it('a linha Fecha gerada sai quando o texto extra já fecha o mesmo card', () => {
+    const dir = repo();
+    git(dir, 'switch', '-q', '-c', 'feat-585');
+    quick.start(dir, { key: 'OXE-585', objective: 'corpo do PR escrito à mão' });
+    fs.writeFileSync(path.join(dir, 'y.txt'), 'y\n');
+    quick.commit(dir, { message: 'fix: corpo manual (OXE-585)', all: true });
+    const out = quick.promote(dir, { dryRun: true, openPr: true, base: 'main', fetch: false, bodyExtra: 'Fecha OXE-585\n\n## Notas\n\n- revisado' });
+    assert.equal(out.body.split('\n').filter((l) => /^Fecha OXE-585\b/.test(l.trim())).length, 1, out.body);
+    assert.ok(out.body.includes('## Commits'));
+  });
+});

@@ -534,6 +534,8 @@ function createOpsCommandRegistry(deps = {}) {
             }
             if (a.comment) console.log(`  ${tag}${a.comment.planned ? 'comentaria' : a.comment.queued ? 'comentário na fila do MCP' : 'comentou'} no card`);
             if (a.move) console.log(`  ${tag}${a.move.skipped ? `não moveu: ${a.move.why}` : a.move.planned ? `moveria para "${a.move.planned.state}"` : a.move.queued ? 'movimento na fila do MCP' : a.move.changed === false ? `já em "${a.move.state}"` : `→ movido para "${a.move.state}"`}`);
+            // oxespace 30/11 (OXE-585): the quick opened for real but the card stayed in Backlog, and the lane believed it moved
+            if (a.dry_run && a.move && a.move.planned) console.log(`  ${yellow}!${reset} card NÃO movido (simulação, alm.require_apply): o quick está aberto, mas o card segue em "${a.move.planned.from || 'seu estado atual'}" — repita com --apply para mover e comentar`);
             if (a.dry_run) console.log(`  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
           };
           const stackLines = (rows) => { for (const r of rows) console.log(`  ${r.active ? '*' : ' '} ${r.key || '—'} ${r.id} — ${r.objective}`); };

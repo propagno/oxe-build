@@ -898,7 +898,15 @@ function promote(root, input = {}) {
     ];
   }
   // oxespace 29/11: `--body-file` (evidence, run ids, merge notes) goes under the generated part, which stays whole
-  if (input.bodyExtra && String(input.bodyExtra).trim()) bodyLines.push('', String(input.bodyExtra).trim());
+  if (input.bodyExtra && String(input.bodyExtra).trim()) {
+    // oxespace 30/11 (OXE-585): a body file that already says "Fecha OXE-585" got a second "Fecha" from the generated
+    // part; a Fecha/Parte de/Refs line for a key the body file names is dropped from the generated part
+    const extra = String(input.bodyExtra).trim();
+    const LINK_RE = /^\s*[-*]?\s*(Fecha|Fixes|Closes|Parte de|Refs?)\s+([A-Z][A-Z0-9]+-\d+)\b/i;
+    const named = new Set(extra.split('\n').map((l) => LINK_RE.exec(l)).filter(Boolean).map((m) => m[2].toUpperCase()));
+    for (let i = bodyLines.length - 1; i >= 0; i--) { const m = LINK_RE.exec(String(bodyLines[i])); if (m && named.has(m[2].toUpperCase())) bodyLines.splice(i, 1); }
+    bodyLines.push('', extra);
+  }
   const body = bodyLines.join('\n');
   const multiOut = multi ? { cards: cards.map((c) => ({ id: c.rec.id, key: c.rec.key, status: c.rec.status, commits: c.commits.length, partial: c.rec.key ? isPartial(c.rec.key) : false })) } : {};
   const allCommits = multi ? cards.reduce((n, c) => n + c.commits.length, 0) : commits.length;
