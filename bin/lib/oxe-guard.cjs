@@ -85,6 +85,11 @@ const HUMAN_ONLY = [
   { id: 'decision_confirm', re: /\bdecision\s+confirm\b/i, what: 'confirmar uma decisão' },
   { id: 'gate_resolve', re: /\bgates?\s+resolve\b/i, what: 'resolver um gate' },
   { id: 'accept_exception', re: /\s--accept-[a-z-]+\b/i, what: 'aceitar uma exceção (--accept-*)' },
+  // 1.23.1 (OxeSpace 29/11): approving a change to a FROZEN acceptance test (`oxe-cc cr approve <id> --by po|tl`)
+  { id: 'test_cr_approve', re: /\bcr\s+approve\b/i, what: 'aprovar a mudança de um teste congelado (cr approve)' },
+  // a decision recorded in the PO's / TL's name (`oxe-cc decision "<texto>" --by po|tl`); the agent proposes with
+  // `decision add --proposed` instead. The subcommands (add, list, status, …) keep their own rules.
+  { id: 'decision_by_person', re: /\bdecision\s+(?!(?:add|list|status|import|publish|confirm)\b)[\s\S]*?--by[\s=]+["']?(?:po|tl|product-owner|tech-lead)\b/i, what: 'registrar uma decisão em nome do PO/TL' },
 ];
 // an invocation of the OXE CLI: `oxe-cc`, `npx oxe-cc[@v]`, or `node …/oxe-cc/bin/oxe-cc.js`
 const OXE_CLI = /(?:^|[\s;&|(/\\"'])oxe-cc(?:@[\w.-]+)?(?:\.cmd)?(?=[\s"']|$)|oxe-cc[\\/]bin[\\/]oxe-cc\.js/i;

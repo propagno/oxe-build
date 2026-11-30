@@ -118,6 +118,8 @@ function add(programDir, input = {}) {
     ...(input.consequences ? { consequences: String(input.consequences).trim() } : {}),
     ...(supersedes ? { supersedes } : {}),
     ...(input.source ? { source: String(input.source) } : {}),
+    // 1.23.1: the ALM card the decision was taken for (`oxe-cc decision "<texto>" --card <KEY>`)
+    ...(input.card ? { card: String(input.card).trim().toUpperCase() } : {}),
     ...(alternatives.length ? { alternatives } : {}),
   };
   fs.mkdirSync(programDir, { recursive: true });

@@ -415,8 +415,66 @@ function createTaskRuntime(deps = {}) {
     return work.replace(/\r\n/g, '\n') !== String(head.stdout).replace(/\r\n/g, '\n');
   }
 
+  /**
+   * 1.23.1 (OxeSpace 29/11): a frozen test changed under an APPROVED test CR (`oxe-cc cr approve`) is a legitimate
+   * change: it is recorded through the same path as `plan amend-test` (new sha in PLAN.json + `amended`, lock, the
+   * FrozenTestAmended event), with the CR id as the reason and the approver as `by`. A CR keeps covering its file
+   * until HEAD holds the content last applied under it; an edit after that is tampering again.
+   * @returns {{ touched: boolean, applied: object[] }} touched = some approved CR names a frozen file of this plan
+   */
+  function runtimeApplyTestCrs(projectRoot, activeSession, options = {}) {
+    const out = { touched: false, applied: [] };
+    let testCr;
+    let programDir;
+    try {
+      testCr = require('../oxe-test-cr.cjs');
+      const paths = resolveRuntimeArtifactPaths(projectRoot, activeSession);
+      programDir = paths.programDir || path.join(projectRoot, '.oxe', 'program');
+      if (!testCr.list(programDir).some((c) => c.status === 'approved')) return out;
+    } catch { return out; }
+    const doc = options.doc || readPlanJsonDoc(projectRoot, activeSession).doc;
+    const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
+    const frozen = new Set();
+    for (const entry of (doc && Array.isArray(doc.acceptance_tests) ? doc.acceptance_tests : [])) {
+      for (const f of (entry && entry.files) || []) frozen.add(norm(typeof f === 'string' ? f : f && (f.path || f.file)));
+    }
+    for (const rel of frozen) {
+      const crs = testCr.approvedFor(programDir, rel).filter((c) => !options.id || String(c.id).toUpperCase() === String(options.id).toUpperCase());
+      if (!crs.length) continue;
+      out.touched = true;
+      let buf;
+      try { buf = fs.readFileSync(path.join(projectRoot, rel)); } catch { continue; }
+      const curLf = testCr.shaLf(buf.toString('utf8'));
+      const head = spawnSync('git', ['show', `HEAD:${rel}`], { cwd: projectRoot, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+      const headLf = head.status === 0 ? testCr.shaLf(head.stdout) : null;
+      if (headLf === curLf) continue; // nothing changed against HEAD
+      // the CR that may still cover this file: not landed yet (HEAD is not its last applied content)
+      const cr = crs.find((c) => {
+        const mine = (c.applied || []).filter((a) => a.file === rel);
+        const last = mine[mine.length - 1];
+        return !last || !last.sha_lf || last.sha_lf !== headLf;
+      });
+      if (!cr) continue;
+      const mine = (cr.applied || []).filter((a) => a.file === rel);
+      const last = mine[mine.length - 1];
+      if (last && last.sha_lf === curLf) continue; // already recorded, unchanged since
+      try {
+        runtimePlanAmendTest(projectRoot, activeSession, { file: rel, reason: cr.id, by: cr.approved_by || 'tl' });
+      } catch (err) {
+        throw new Error(`${cr.id} (CR de teste aprovado) não pôde registrar a mudança de ${rel}: ${err && err.message ? err.message : err}`);
+      }
+      out.applied.push({ ...testCr.recordApplied(programDir, cr.id, rel, buf), by: cr.approved_by || null });
+    }
+    return out;
+  }
+
   function verifyFrozenAcceptanceUntampered(projectRoot, activeSession, doc, runState) {
     const crypto = require('crypto');
+    // approved test CRs (oxe-cc cr approve) amend their files first; PLAN.json and the lock are then read again
+    if (runtimeApplyTestCrs(projectRoot, activeSession, { doc }).touched) {
+      doc = readPlanJsonDoc(projectRoot, activeSession).doc || doc;
+      runState = readRunState(projectRoot, activeSession) || runState;
+    }
     const expectedByPath = new Map();
     const amendedPaths = new Set();
     const frozenPaths = new Set();
@@ -1372,6 +1430,7 @@ function createTaskRuntime(deps = {}) {
     isTaskVerifyFresh,
     frozenContentChanged,
     verifyFrozenAcceptanceUntampered,
+    runtimeApplyTestCrs,
     runtimeStartTask,
     runtimeResume,
     runtimePlanAmendTest,

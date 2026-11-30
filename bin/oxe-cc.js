@@ -33,6 +33,7 @@ const { createOpsCommandRegistry } = require(path.join(__dirname, 'lib', 'comman
 const { createSpecProgramCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'spec-program-commands.cjs'));
 const { createPlanCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'plan-commands.cjs'));
 const { createShipGrillCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'ship-grill-commands.cjs'));
+const { createCrDecisionCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'cr-decision-commands.cjs'));
 const { createLanesReleaseCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'lanes-release-commands.cjs'));
 const { createAlmCommandRegistry } = require(path.join(__dirname, 'lib', 'commands', 'alm-commands.cjs'));
 const { FALL_THROUGH } = require(path.join(__dirname, 'lib', 'oxe-command-registry.cjs'));
@@ -4692,6 +4693,7 @@ async function main() {
     argv[0] === 'phase' ||
     argv[0] === 'policy' ||
     argv[0] === 'decision' ||
+    argv[0] === 'cr' ||
     argv[0] === 'prd' ||
     argv[0] === 'grill' ||
     argv[0] === 'ship' ||
@@ -4737,7 +4739,7 @@ async function main() {
   } else if (argv[0] && /^[a-z][a-z-]*$/.test(argv[0]) && !fs.existsSync(argv[0])) {
     // 1.21.2 (OXB-G10): a word that is no command used to fall into the install with exit 0 — "oxe-cc quick --help"
     // printed the install help. It is an error now, with the closest command or the workflow it names.
-    const KNOWN = ['doctor', 'status', 'onboard', 'agents', 'reevaluate', 'mcp', 'primer', 'deliver', 'gc', 'resume', 'init-oxe', 'context', 'dashboard', 'events', 'map', 'runtime', 'azure', 'uninstall', 'update', 'capabilities', 'plugins', 'plan', 'spec', 'program', 'phase', 'policy', 'decision', 'prd', 'grill', 'ship', 'trace', 'rfc', 'alm', 'review', 'docs', 'eval', 'design', 'release', 'customize', 'state', 'guards', 'verify', 'install', 'member', 'queue', 'quick', 'workflow', 'report', 'change', 'session', 'gc-worktrees', 'worktree', 'preflight', 'sync', 'acceptance-audit', 'release-readiness', 'release-finalize', 'lanes'];
+    const KNOWN = ['doctor', 'status', 'onboard', 'agents', 'reevaluate', 'mcp', 'primer', 'deliver', 'gc', 'resume', 'init-oxe', 'context', 'dashboard', 'events', 'map', 'runtime', 'azure', 'uninstall', 'update', 'capabilities', 'plugins', 'plan', 'spec', 'program', 'phase', 'policy', 'decision', 'cr', 'prd', 'grill', 'ship', 'trace', 'rfc', 'alm', 'review', 'docs', 'eval', 'design', 'release', 'customize', 'state', 'guards', 'verify', 'install', 'member', 'queue', 'quick', 'workflow', 'report', 'change', 'session', 'gc-worktrees', 'worktree', 'preflight', 'sync', 'acceptance-audit', 'release-readiness', 'release-finalize', 'lanes'];
     const WORKFLOWS = { execute: '/oxe-execute (ou oxe-cc runtime execute)', discuss: '/oxe-discuss', scan: '/oxe-scan', debug: '/oxe-execute --debug', retro: '/oxe-retro', next: '/oxe-next (ou oxe-cc status)', oxe: '/oxe' };
     const word = argv[0];
     const dist = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j += 1) d[0][j] = j; for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
@@ -5453,6 +5455,10 @@ async function main() {
   });
   const opsDispatch = await opsRegistry.dispatch(command, argv);
   if (opsDispatch.handled) return;
+
+  // 1.23.1: cr (frozen-test CRs) and the bare `decision "<texto>" --by po|tl --card <KEY>`; other decision forms fall through
+  const crDecisionDispatch = await createCrDecisionCommandRegistry({ colors: { green, yellow, dim, red, reset }, oxeOperational }).dispatch(command, argv);
+  if (crDecisionDispatch.handled && crDecisionDispatch.result !== FALL_THROUGH) return;
 
   // 1.23.1: extracted ship (check-origin, commit-msg, known-failure, help, status/pr/…), grill, report and decision
   const shipGrillRegistry = createShipGrillCommandRegistry({
