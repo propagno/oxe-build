@@ -202,6 +202,23 @@ function createAlmRefineRuntime(deps) {
       }
       return { states, count: cards.length, cards, with_prs: Boolean(options.withPrs) };
     }
+    if (options.action === 'evidence') {
+      // 1.23.1 (OxeSpace 29/11): one "Evidência de desempenho (OXE)" section per card, replaced on every publish.
+      const ev = require('../oxe-alm-evidence.cjs');
+      const key = String(options.ref || '').trim().toUpperCase();
+      if (!key || !options.file) throw new Error('uso: oxe-cc alm evidence <KEY> --file <relatório.md|relatório.json> [--title "…"] [--apply]');
+      const abs = path.resolve(projectRoot, String(options.file));
+      if (!fs.existsSync(abs)) throw new Error(`${options.file}: relatório não encontrado`);
+      const planned = ev.plan(programDir, key, { file: abs, text: fs.readFileSync(abs, 'utf8'), title: options.title });
+      // dry run by default: --apply writes (and alm.dry_run / --dry-run still simulate)
+      if (!options.apply || lib.isDry(cfg, options)) return { dry_run: true, key, sections: planned.sections.length, text: planned.text };
+      if (problems.length) throw new Error(`ALM: ${problems.join('; ')}`);
+      if (!lib.isWriter(cfg, env)) throw lib.writerError(cfg);
+      const r = await ev.upsert({ lib, cfg, programDir, key, text: planned.text, options: { http: options.http, env, sleep: options.sleep, retries: options.retries, apply: true } });
+      ev.saveState(programDir, key, planned.sections);
+      appendEvent(projectRoot, activeSession, { type: 'AlmEvidencePublished', payload: { key, title: options.title || null, sections: planned.sections.length, replaced: Boolean(r.replaced) } });
+      return { ...r, key, sections: planned.sections.length, text: planned.text };
+    }
     if (options.action === 'pr-merged' && !options.apply) options = { ...options, dryRun: true };
     const dryRun = lib.isDry(cfg, options);
     if (problems.length && !dryRun) throw new Error(`ALM: ${problems.join('; ')}`);

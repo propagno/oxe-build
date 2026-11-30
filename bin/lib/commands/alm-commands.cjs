@@ -55,6 +55,7 @@ function createAlmCommandRegistry(deps = {}) {
         label: ['oxe-cc alm label <chave> [--add <rótulo>[,<rótulo>]] [--remove <rótulo>[,<rótulo>]] --apply', 'acrescenta ou tira rótulos de um card (ex.: guarda-chuva, needs-info respondido), sem repetir', 'oxe-cc alm label OXE-189 --remove needs-info --apply'],
         link: ['oxe-cc alm link <US-n|Tn> <chave> · oxe-cc alm link <chave> --pr <n> [--repo <url>] --apply · oxe-cc alm link <chave> --relates <chave>[,<chave>] --apply', 'liga um ref do OXE a um item que já existe; com --pr, liga o card ao PR que o entregou (link remoto no Jira, hyperlink no Azure; repositório de alm.docs.repo)', 'oxe-cc alm link OXE-11 --pr 771 --apply'],
         comment: ['oxe-cc alm comment <ref|chave> (--text "…" | --text-file <arquivo.md>) [--apply | --dry-run]', 'comenta num item (vale também para sessões que só leem; numa sessão leitora vira pedido para o escritor). --text-file lê o texto em UTF-8, sem depender das aspas e da página de código do shell', 'oxe-cc alm comment OXE-20 --text "visto na revisão" --apply'],
+        evidence: ['oxe-cc alm evidence <KEY> --file <relatório.md|relatório.json> [--title "…"] [--apply]', 'evidência de desempenho no card: UMA seção "Evidência de desempenho (OXE)", substituída a cada publicação (não repete comentário). .md vai como está; .json (linhas ou {rows, runs}) vira tabela com Antes/Depois/Δ e as execuções como links. --title cria uma subseção (mesmo título substitui). Sem --apply só simula', 'oxe-cc alm evidence OXE-561 --file perf.json --title "Cold start" --apply'],
         search: ['oxe-cc alm search "<texto ou JQL>" [--max 20] [--json]', 'só leitura: procura cards do projeto antes de um intake (duplicata). Texto livre busca em título e descrição; o que parece JQL (campo = / ~ / in / order by) vira JQL restrita a este projeto', 'oxe-cc alm search "lateral pisca"'],
         defect: ['oxe-cc alm defect --title "…" --origin <US-n|Fn-Tn> [--cr CR-n] [--ref BUG-n]', 'defeito depois do deploy, ligado à origem e ao CR', 'oxe-cc alm defect --title "não chega offline" --origin US-1 --cr CR-4'],
         queue: ['oxe-cc alm queue [--json]', 'transporte MCP: a fila de operações que o agente executa', 'oxe-cc alm queue --json'],
@@ -241,7 +242,7 @@ function createAlmCommandRegistry(deps = {}) {
     }
 
     if (command === 'alm') {
-      const SUBS = ['status', 'push', 'sync', 'move', 'link', 'label', 'version', 'summary', 'supersede', 'pending', 'defect', 'comment', 'queue', 'ack', 'pr-merged', 'list', 'search'];
+      const SUBS = ['status', 'push', 'sync', 'move', 'link', 'label', 'version', 'summary', 'supersede', 'pending', 'defect', 'comment', 'queue', 'ack', 'pr-merged', 'list', 'search', 'evidence'];
       const sub = SUBS.includes(argv[0]) ? argv[0] : 'status';
       const o = { dir: process.cwd(), json: false, dryRun: false };
       const positional = [];
@@ -264,6 +265,7 @@ function createAlmCommandRegistry(deps = {}) {
         else if (a === '--close-to' && sub === 'supersede' && argv[i + 1]) o.closeTo = String(argv[++i]);
         else if (a === '--no-close' && sub === 'supersede') o.noClose = true;
         // the comment text from a UTF-8 file: no shell quoting, no code page in the way (oxespace 28/11: "›" arrived as ">")
+        else if (a === '--file' && sub === 'evidence' && argv[i + 1]) o.file = path.resolve(argv[++i]);
         else if (a === '--text-file' && argv[i + 1]) o.text = fs.readFileSync(path.resolve(argv[++i]), 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trimEnd();
         else if (['--title', '--origin', '--comment', '--description', '--ref', '--key', '--url', '--error', '--adopted', '--text', '--cr', '--pr', '--repo', '--relates', '--add', '--remove', '--kind'].includes(a) && argv[i + 1]) o[a.slice(2)] = String(argv[++i]);
         else if (!a.startsWith('-')) positional.push(a);
@@ -286,6 +288,7 @@ function createAlmCommandRegistry(deps = {}) {
         if (!o.ref || !o.version) { console.error(`${red}Uso:${reset} oxe-cc alm version <KEY> <versão> [--comment "…"] [--apply | --dry-run] — troca a versão de correção (fixVersion) de um card existente; só o escritor`); process.exit(1); }
       }
       else if (sub === 'ack') { o.ref = positional[0]; if (positional[1] && !o.key) o.key = positional[1]; }
+      else if (sub === 'evidence') { o.ref = positional[0]; }
       else if (sub === 'comment') { o.ref = positional[0]; if (positional[1] && !o.text) o.text = positional.slice(1).join(' '); }
       // alm status OXE-144: a card key, not a folder
       else if (sub === 'status' && positional[0] && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(positional[0])) o.ref = positional[0].toUpperCase();
@@ -371,6 +374,9 @@ function createAlmCommandRegistry(deps = {}) {
           console.log(`    ${p.close.skipped ? `não fecha: ${p.close.why}` : `fecha por "${p.close.transition}" → "${p.close.to}"${p.close.resolution ? ` (resolution ${p.close.resolution})` : ''}`}${out.applied ? ` · agora em "${out.status}"` : ''}`);
           console.log(`    comentário: ${p.comment}`);
           if (out.planned) console.log(`  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
+        } else if (sub === 'evidence') {
+          if (out.dry_run) console.log(`  ${yellow}(simulação)${reset} ${out.key}: seção "Evidência de desempenho (OXE)" com ${out.sections} relatório(s):\n${out.text.split('\n').map((l) => `    ${l}`).join('\n')}\n  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${reset}`);
+          else console.log(out.queued ? `  ${cyan}⇢${reset} ${out.key}: evidência na fila do MCP (oxe-cc alm queue)` : `  ${green}✓${reset} ${out.key}: evidência de desempenho ${out.replaced ? 'substituída no comentário existente' : out.upserted === false ? 'comentada (comentário novo)' : 'publicada'} · ${out.sections} relatório(s)`);
         } else if (sub === 'comment') {
           // the comment is the user's text: shown as written, never rewritten by the plain writer
           if (out.planned) console.log(`  ${yellow}(simulação)${reset} comentaria em ${out.planned.key}: ${vb(out.planned.comment)}\n  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
