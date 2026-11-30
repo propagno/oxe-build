@@ -38,6 +38,8 @@ const NESTED_ONLY = new Set([
   'require_apply', // alm (OXB-G13)
   'ref_label', // alm (intake label "plain")
   'precheck', // lint.precheck
+  'batch_prefix', // ship.merge_train (ship watch, oxespace 30/11)
+  'batch_message_re', // ship.merge_train (ship watch, oxespace 30/11)
 ]);
 
 function sourceFiles() {

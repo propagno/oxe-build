@@ -150,6 +150,10 @@ function createShipGrillCommandRegistry(deps = {}) {
       vermelho no head, rótulo posto ou tirado. Sai quando nenhum PR vigiado está aberto; --once faz uma rodada só.
       --auto-ready: PR na fila (ou ejetado) com head novo e CI todo verde nesse head → pr:ready de novo pelo caminho do
       ship queue (com o marcador); o ejetado volta pela ship requeue. Sem a flag nada é rotulado nem remarcado.
+      Lotes do trem (branch train/batch-N, sem PR de lote): uma linha por lote ativo com os PRs, o run de CI (nome,
+      id, link), há quanto tempo roda e os jobs pendentes ou que falharam; cada PR sai como "no lote N" ou "esperando";
+      lote montado, verde, vermelho e apagado viram eventos. Config: ship.merge_train.batch_prefix (padrão
+      train/batch-; false desliga) e ship.merge_train.batch_message_re. Sem branch de lote, nenhuma linha de lote.
 `);
         return;
       }
@@ -252,7 +256,8 @@ function createShipGrillCommandRegistry(deps = {}) {
                                                          PRs empilhados: a fila espera o merge da base
   oxe-cc ship watch [--prs 1306,1310] [--interval 60] [--once] [--auto-ready]
                                                          vigia o trem: uma linha por evento (merge, ejeção e motivo, CI, rótulos);
-                                                         --auto-ready refaz o pr:ready num head novo com CI verde
+                                                         --auto-ready refaz o pr:ready num head novo com CI verde;
+                                                         lotes train/batch-N: PRs, run, tempo, jobs pendentes; PR "no lote N"/"esperando"
 
   Push num PR na fila do trem: o pre-push recusa. OXE_ALLOW_QUEUED_PUSH=1 OXE_QUEUED_PUSH_REASON="…" deixa passar
   (o motivo fica em <git common dir>/oxe/queued-pushes.ndjson); depois: oxe-cc ship requeue <pr> --apply.
