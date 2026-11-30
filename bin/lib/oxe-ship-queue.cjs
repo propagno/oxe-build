@@ -270,6 +270,7 @@ function runSteps(root, steps, options) {
   const spawn = options.spawn || spawnSync;
   for (const s of steps) {
     if (s.skip) { s.ok = true; s.skipped = true; continue; }
+    if (s.wait_ci) continue; // settled by the requeue before the steps run
     if (s.marker) {
       const v = checkMarker(s);
       s.ok = v.ok;
@@ -325,6 +326,27 @@ function queue(root, prRef, options = {}) {
   if (rp.refused) return { ...out, ok: false, refused: rp.refused };
   out.steps = [...rp.steps, ...queueSteps(prNo, tc, labels, Boolean(options.requeue)), wakeStep(tc)];
   if (!options.apply) return { ...out, ok: true, dry_run: true };
+  out.ok = runSteps(root, out.steps, { ...options, spawn });
+  markerRefusal(out);
+  return out;
+}
+
+/**
+ * oxespace 30/11: re-marks pr:ready on the PR's current head (ready step + marker gate, as `ship queue`), leaving
+ * the labels alone — for a PR still in the queue whose head moved. Always applies; `ship watch --auto-ready` calls it.
+ */
+function reReady(root, prRef, options = {}) {
+  const spawn = options.spawn || spawnSync;
+  const prNo = num(prRef);
+  const tc = trainConfig(options.config || readConfig(root));
+  const pr = viewPr(spawn, root, prNo);
+  const out = { pr: prNo, head: pr.headRefOid || null, branch: pr.headRefName || null, steps: [] };
+  const refused = gate(root, pr, { ...options, spawn });
+  if (refused) return { ...out, ok: false, refused };
+  out.ci = ciOnHead(pr);
+  const rp = readyPlan(root, prNo, pr, tc, options);
+  if (rp.refused) return { ...out, ok: false, refused: rp.refused };
+  out.steps = rp.steps;
   out.ok = runSteps(root, out.steps, { ...options, spawn });
   markerRefusal(out);
   return out;
@@ -420,6 +442,44 @@ function worktreeOf(root, branch, options) {
   return null;
 }
 
+/** The latest push the pre-push hook let through onto this PR while queued, when it is the PR's head now. */
+function authorizedPush(root, prNo, head, options = {}) {
+  if (!head) return null;
+  let rows = [];
+  try { rows = require('./oxe-queued-push.cjs').readLog(root, { pr: prNo, gitSpawn: options.gitSpawn, file: options.queuedPushLog }); } catch { rows = []; }
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i].sha === head) return rows[i];
+  return null;
+}
+
+function syncSleep(ms) {
+  if (!ms || ms <= 0) return;
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no-op */ }
+}
+
+/**
+ * oxespace 30/11: polls the PR until the CI of `head` is all green (red, a new head or the timeout end it).
+ * `waitIntervalMs` (30 s), `waitTimeoutMs` (45 min), `sleep` and `now` are injectable.
+ */
+function waitForGreen(root, prNo, head, options = {}) {
+  const spawn = options.spawn || spawnSync;
+  const sleep = options.sleep || syncSleep;
+  const now = options.now || Date.now;
+  const interval = options.waitIntervalMs != null ? options.waitIntervalMs : 30_000;
+  const deadline = now() + (options.waitTimeoutMs != null ? options.waitTimeoutMs : 45 * 60_000);
+  for (;;) {
+    let pr;
+    try { pr = viewPr(spawn, root, prNo); } catch (err) { pr = null; if (now() >= deadline) return { ok: false, reason: 'ci_wait_error', message: err.message }; }
+    if (pr) {
+      if (pr.headRefOid !== head) return { ok: false, reason: 'head_changed', message: `o head de #${prNo} mudou para ${String(pr.headRefOid || '?').slice(0, 12)} enquanto o CI de ${String(head).slice(0, 12)} rodava: rode o requeue de novo` };
+      const ci = ciOnHead(pr);
+      if (ci.ok) return { ok: true, ci };
+      if (ci.red.length) return { ok: false, reason: 'ci_not_green', ci, message: `#${prNo}: CI do head ${String(head).slice(0, 12)} ficou vermelho — ${ci.red.map((c) => `${c.name} (${c.state.toLowerCase()})`).join('; ')}` };
+    }
+    if (now() >= deadline) return { ok: false, reason: 'ci_wait_timeout', message: `#${prNo}: o CI do head ${String(head).slice(0, 12)} não terminou no prazo — rode o requeue de novo depois` };
+    sleep(interval);
+  }
+}
+
 /** `ship requeue <pr> [--apply]`: fast-forward to what the train pushed, CI green on the new head, ready + queue. */
 function requeue(root, prRef, options = {}) {
   const spawn = options.spawn || spawnSync;
@@ -429,34 +489,54 @@ function requeue(root, prRef, options = {}) {
   const tc = trainConfig(options.config || readConfig(root));
   const pr = viewPr(spawn, root, prNo);
   const out = { pr: prNo, applied: Boolean(options.apply), branch: pr.headRefName || null, head: pr.headRefOid || null, reason: ejectReason(pr), steps: [] };
+  // oxespace 30/11: a push the pre-push hook let through onto a queued PR (OXE_ALLOW_QUEUED_PUSH) is recorded; on
+  // its head the requeue re-marks pr:ready once CI is green, and keeps the PR where it is in the queue
+  const authorized = authorizedPush(root, prNo, pr.headRefOid, options);
+  if (authorized) out.queued_push = authorized;
   const bs = branchState(root, pr.headRefName, pr.baseRefName, tc, options);
   out.branch_state = bs;
   if (bs.state === 'local_ahead') {
     return { ...out, ok: false, refused: { reason: 'local_ahead', message: `${pr.headRefName} tem ${bs.local_only} commit(s) local(is) que o remoto não tem: o requeue só avança (ff) para o que o trem empurrou. Envie os seus (git push, sem force) ou descarte-os você mesmo; nada de rebase nem force aqui.` } };
   }
-  if (bs.state === 'remote_ahead') {
+  if (bs.state === 'remote_ahead' && !(authorized && bs.remote === pr.headRefOid)) {
     return { ...out, ok: false, refused: { reason: 'remote_ahead', message: `o remoto de ${pr.headRefName} tem commits que não são merge do trem (${bs.foreign.join('; ')}): confira antes de reenfileirar` } };
   }
-  if (bs.state === 'ejected' || bs.state === 'aligned') {
-    if (bs.state === 'ejected' && bs.remote !== pr.headRefOid) {
+  if (bs.state === 'remote_ahead') bs.merges = bs.foreign; // the authorized push: fast-forwarded like the train's merges
+  if (bs.state === 'ejected' || bs.state === 'aligned' || bs.state === 'remote_ahead') {
+    if (bs.state !== 'aligned' && bs.remote !== pr.headRefOid) {
       return { ...out, ok: false, refused: { reason: 'head_mismatch', message: `o remoto (${bs.remote.slice(0, 12)}) não é o head do PR (${String(pr.headRefOid).slice(0, 12)}): rode de novo` } };
     }
-    const wt = bs.state === 'ejected' ? worktreeOf(root, pr.headRefName, options) : null;
+    const wt = bs.state !== 'aligned' ? worktreeOf(root, pr.headRefName, options) : null;
     out.steps.push(bs.state === 'aligned'
       ? { step: 'ff', skip: 'branch local já está no head do remoto', display: '—' }
       : { step: 'ff', local: true, cwd: wt, display: wt ? `git merge --ff-only ${bs.remote_ref.replace(/^refs\/remotes\//, '')} (em ${wt})` : `git fetch . ${bs.remote_ref}:refs/heads/${pr.headRefName} (só fast-forward)`, merges: bs.merges });
   } else {
     out.steps.push({ step: 'ff', skip: bs.state === 'no_local' ? `sem branch local ${pr.headRefName}: nada a avançar` : 'sem branch remota', display: '—' });
   }
-  const refused = gate(root, pr, { ...options, spawn });
+  let refused = gate(root, pr, { ...options, spawn });
+  // after an authorized push only CI still running is waited for (with --apply); red is refused at once
+  const pendingOnly = (r) => Boolean(r && r.reason === 'ci_not_green' && r.ci && !r.ci.red.length);
+  let waitCi = false;
+  if (authorized && pendingOnly(refused)) { waitCi = true; out.waits_ci = refused.ci.pending.map((c) => c.name); refused = null; }
   if (refused) return { ...out, ok: false, refused };
-  out.ci = ciOnHead(pr);
+  if (!waitCi) out.ci = ciOnHead(pr);
   const labels = (pr.labels || []).map((l) => String(l.name || l));
   // the worktree's HEAD reaches the PR head only after the fast-forward: checked then (below), not in the plan
   const rp = readyPlan(root, prNo, pr, tc, { ...options, deferHead: !out.steps[0].skip });
   if (rp.refused) return { ...out, ok: false, refused: rp.refused };
-  out.steps.push(...rp.steps, ...queueSteps(prNo, tc, labels, true), wakeStep(tc));
+  if (waitCi) out.steps.push({ step: 'ci', wait_ci: true, display: `espera o CI do head ${String(pr.headRefOid).slice(0, 12)} (${out.waits_ci.join(', ')})` });
+  const stillQueued = authorized && labels.includes(tc.queue_label);
+  out.steps.push(...rp.steps, ...(stillQueued
+    ? [{ step: 'queue', skip: `ainda na fila (${tc.queue_label}): só o pr:ready do head novo`, display: '—' }, { step: 'wake', skip: 'o PR não saiu da fila', display: '—' }]
+    : [...queueSteps(prNo, tc, labels, true), wakeStep(tc)]));
   if (!options.apply) return { ...out, ok: true, dry_run: true };
+  if (waitCi) {
+    const w = waitForGreen(root, prNo, pr.headRefOid, { ...options, spawn });
+    const step = out.steps.find((s) => s.wait_ci);
+    step.ok = w.ok;
+    if (!w.ok) { step.error = w.message; return { ...out, ok: false, refused: { reason: w.reason, message: w.message } }; }
+    out.ci = w.ci;
+  }
   // the fast-forward first (local, never a force); then the remote steps
   const ff = out.steps[0];
   if (!ff.skip) {
@@ -480,4 +560,4 @@ function requeue(root, prRef, options = {}) {
   return out;
 }
 
-module.exports = { trainConfig, ciOnHead, queue, requeue, branchState, statusExtras, stackStatus, recordStack, dropStack, readStack, stackFile, waitingBase, markerGreen, ejectReason, mainWorktree, PR_FIELDS, DEFAULT_READY_LABEL, OXE_CC_PATH };
+module.exports = { reReady, num, authorizedPush, waitForGreen, readConfig, readyPlan, runSteps, gate, viewPr, ghJson, LEFT_RE, trainConfig, ciOnHead, queue, requeue, branchState, statusExtras, stackStatus, recordStack, dropStack, readStack, stackFile, waitingBase, markerGreen, ejectReason, mainWorktree, PR_FIELDS, DEFAULT_READY_LABEL, OXE_CC_PATH };

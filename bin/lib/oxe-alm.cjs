@@ -116,6 +116,8 @@ function almConfig(config, options = {}) {
     ledger_guard: a.ledger_guard === true,
     search_settle_ms: Number.isFinite(Number(a.search_settle_ms)) && Number(a.search_settle_ms) >= 0 ? Number(a.search_settle_ms) : (a.ledger_guard === true ? 60_000 : 5000),
     release_version: a.release_version === true,
+    // oxespace 30/11: the repo workflow that syncs Jira on its own token; alm doctor reads its last run through gh
+    sync_workflow: a.sync_workflow ? String(a.sync_workflow) : 'jira-sync.yml',
     // One writer per program: with alm.writer set, only the session that exports OXE_ALM_WRITER=<that name> creates
     // or moves items; the others read and comment (two sessions creating the same batch duplicated 19 items).
     writer: a.writer ? String(a.writer) : null,
@@ -127,7 +129,10 @@ function almConfig(config, options = {}) {
     // The stages the OXE moves. A repository that already moves PR / train / tag (e.g. a GitHub Action) keeps only
     // what it does not cover: "track": ["in_progress"].
     track: Array.isArray(a.track) ? a.track.map((s) => canonStage(String(s))).filter((s) => STAGES.includes(s)) : STAGES.slice(),
-    states: { ...DEFAULT_STATES[provider], ...canonStates(a.states) },
+    // oxespace-9a 30/11: a project that maps its own states (a 3-column next-gen board) got the default review →
+    // "In Review" merged in, and alm doctor failed on a stage it never mapped. CONFIG.md says a stage without a column
+    // is skipped: with alm.states set, only its stages count; the defaults apply only when there is no alm.states.
+    states: a.states && typeof a.states === 'object' && Object.keys(a.states).length ? canonStates(a.states) : { ...DEFAULT_STATES[provider] },
     // optional WIP limits per stage (warning only, in alm metrics): { "in_progress": 5 }
     wip: a.wip && typeof a.wip === 'object' ? canonStates(a.wip) : {},
     p,

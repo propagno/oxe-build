@@ -453,7 +453,7 @@ function createOpsCommandRegistry(deps = {}) {
       async handler(argv) {
         const SUBS = ['status', 'trailers', 'list', 'done', 'start', 'open', 'switch', 'commit', 'cancel', 'promote'];
         if (argv.includes('--help') || argv.includes('-h')) {
-          console.log(`\n  oxe-cc quick <KEY> "<objetivo>" [--by <papel>] [--replace] [--alm-dir <pasta>] [--no-alm] [--apply|--dry-run] [--plain|--json]
+          console.log(`\n  oxe-cc quick <KEY> "<objetivo>" [--by <papel>] [--replace] [--allow-subdir] [--alm-dir <pasta>] [--no-alm] [--apply|--dry-run] [--plain|--json]
   oxe-cc quick open <KEY> "<objetivo>" [...]                                                                              mais um card no stack da branch (vários cards num PR); vira o ativo
   oxe-cc quick switch <KEY|Q-id>                                                                                          troca o quick ativo do stack
   oxe-cc quick status | trailers | list [--stack] [--plain|--json]                                                        o quick aberto, as linhas de trailer, os quicks do projeto (--stack: o stack da branch, * = ativo)
@@ -482,6 +482,8 @@ function createOpsCommandRegistry(deps = {}) {
           else if (a === '--apply') o.apply = true;
           else if (a === '--dry-run') o.dryRun = true;
           else if (a === '--replace') o.replace = true;
+          // OXB-4: a quick from a subfolder of a repository is refused unless asked for
+          else if (a === '--allow-subdir') o.allowSubdir = true;
           else if (a === '--no-commit') o.noCommit = true;
           else if (a === '--no-alm') o.noAlm = true;
           else if (a === '--local') o.local = true;
@@ -532,6 +534,8 @@ function createOpsCommandRegistry(deps = {}) {
             }
             if (a.comment) console.log(`  ${tag}${a.comment.planned ? 'comentaria' : a.comment.queued ? 'comentário na fila do MCP' : 'comentou'} no card`);
             if (a.move) console.log(`  ${tag}${a.move.skipped ? `não moveu: ${a.move.why}` : a.move.planned ? `moveria para "${a.move.planned.state}"` : a.move.queued ? 'movimento na fila do MCP' : a.move.changed === false ? `já em "${a.move.state}"` : `→ movido para "${a.move.state}"`}`);
+            // oxespace 30/11 (OXE-585): the quick opened for real but the card stayed in Backlog, and the lane believed it moved
+            if (a.dry_run && a.move && a.move.planned) console.log(`  ${yellow}!${reset} card NÃO movido (simulação, alm.require_apply): o quick está aberto, mas o card segue em "${a.move.planned.from || 'seu estado atual'}" — repita com --apply para mover e comentar`);
             if (a.dry_run) console.log(`  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
           };
           const stackLines = (rows) => { for (const r of rows) console.log(`  ${r.active ? '*' : ' '} ${r.key || '—'} ${r.id} — ${r.objective}`); };
@@ -561,6 +565,8 @@ function createOpsCommandRegistry(deps = {}) {
           } else if (action === 'start') {
             console.log(out.dry_run ? `  ${yellow}(simulação)${reset} abriria ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.would_replace ? ` · substituiria ${out.would_replace}` : ''}${out.would_stack ? ` · no stack com ${out.would_stack.join(', ')}` : ''}` : `  ${green}✓${reset} ${out.resumed ? 'retomado' : 'aberto'}: ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.stacked ? ` · stack da branch: ${out.stack.length} quick(s), este é o ativo` : ''}`);
             console.log(`  commits deste quick levam: ${out.trailers.join(' · ')}`);
+            // oxespace-9a 30/11: a quick that cannot commit is not opened silently (opening never refuses for this)
+            if (out.identity_warning) console.log(`  ${yellow}!${reset} ${out.identity_warning}`);
             // oxespace 29/11 (lane D): where the quick was recorded; the main checkout with lane worktrees around is
             // usually the wrong place — the quick attaches to THIS checkout's branch
             if (out.location) {

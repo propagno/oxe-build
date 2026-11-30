@@ -108,13 +108,16 @@ describe('1.23.1 release status', () => {
     assert.deepEqual(by['OXS-3'].open_prs.map((p) => [p.pr, p.ci, p.gate]), [[21, 'green', 'ready']]);
     assert.deepEqual(by['OXS-4'].open_prs.map((p) => [p.pr, p.ci, p.gate, p.draft]), [[22, 'none', 'ejected', true]]);
     assert.deepEqual(by['OXS-3'].follow_ups.map((f) => [f.key, f.relation, f.status]), [['OXS-7', 'is blocked by', 'In Progress']]);
-    assert.equal(by['OXS-1'].ready, false);
+    // 1.23.2: OXS-1 and OXS-4 are done with a merged Fecha PR and only reference PRs open: follow-ups, the card is
+    // ready, the open PR is its own "faltam" item
+    assert.equal(by['OXS-1'].ready, true);
+    assert.equal(by['OXS-1'].pr_state, 'follow_up');
     assert.equal(by['OXS-3'].ready, false);
     assert.deepEqual(by['OXS-3'].missing, ['status "In Progress"', '#21 aberto (CI verde, pronto (fora da fila))', 'follow-up OXS-7 (In Progress)']);
     assert.match(out.verdict, /^faltam 3: /);
-    assert.match(out.verdict, /OXS-1 \(#20 aberto \(CI vermelho, na fila do trem\)\)/);
+    assert.match(out.verdict, /follow-up #20 de OXS-1 \(CI vermelho, na fila do trem\)/);
     assert.match(out.verdict, /OXS-3 \(status "In Progress"/);
-    assert.match(out.verdict, /OXS-4 \(#22 aberto \(sem CI, ejetado do trem\)\)/);
+    assert.match(out.verdict, /follow-up #22 de OXS-4 \(sem CI, ejetado do trem\)/);
   });
 
   it('a card not done with no PR at all, release.blocker_jql with {version}, and a gh failure is not "ready"', async () => {

@@ -1831,6 +1831,17 @@ function createRuntimeCommand(deps = {}) {
         try { stdinText = fs.readFileSync(0, 'utf8'); } catch { stdinText = ''; }
       }
       const out = ic.checkPrePush(opts.dir, stdinText, { baseRef: opts.baseBranch || null });
+      // oxespace 30/11: a push onto a PR already in the train's queue invalidates its pr:ready — refused unless
+      // OXE_ALLOW_QUEUED_PUSH=1 with a reason (recorded); gh missing/offline never blocks
+      let queuedPush = null;
+      try { queuedPush = require('../oxe-queued-push.cjs').checkQueuedPush(opts.dir, stdinText); } catch { queuedPush = null; }
+      if (queuedPush) {
+        out.queued_push = queuedPush;
+        if (!queuedPush.ok) {
+          out.ok = false;
+          out.message = [out.message, queuedPush.message].filter(Boolean).join('\n');
+        }
+      }
       // OXB-C21 #6: prioritize active quick on this worktree over an older session in the pre-push context/banner
       let activeQuick = null;
       try { activeQuick = require('../oxe-quick.cjs').activeOnWorktree(opts.dir); } catch { activeQuick = null; }
@@ -1843,6 +1854,9 @@ function createRuntimeCommand(deps = {}) {
         console.error(`  ${red}✗${reset} pre-push bloqueado${ctxTag ? ` [${ctxTag}]` : ''}: ${out.message}`);
       } else {
         console.log(`  ${c ? green : ''}✓${c ? reset : ''} pre-push${ctxTag ? ` [${ctxTag}]` : ''}: nenhum diretório estacionado em tests/acceptance/parked-* rastreado pelo Git`);
+      }
+      if (!opts.jsonOutput && out.queued_push && out.queued_push.allowed_by_override) {
+        for (const a of out.queued_push.allowed_by_override) console.error(`  ${c ? yellow : ''}AVISO${c ? reset : ''} push em PR #${a.pr} na fila (${a.label}) autorizado: ${a.reason}${a.file ? ` (registrado em ${a.file})` : ''} — depois do CI verde: oxe-cc ship requeue ${a.pr} --apply`);
       }
       if (!out.ok) process.exitCode = 1;
       return;

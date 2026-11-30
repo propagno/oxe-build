@@ -502,6 +502,9 @@ describe('OXB-G12: the grooming comment keeps facts apart from questions', () =>
 describe('G21: a reader session records the card writes as pending requests; the writer drains them once', () => {
   it('quick start as a reader writes nothing and records the comment and the move; alm pending apply applies them', async () => {
     const dir = project();
+    // 1.23.2 (OXB-4): a quick opens only at the top of a git worktree; without its own repo this temp dir sat inside
+    // the home directory's repository and its records landed in that repository's shared quick mirror
+    require('node:child_process').spawnSync('git', ['init', '-q'], { cwd: dir, windowsHide: true });
     const j = fakeJira();
     const reader = { ...ENV, OXE_ALM_WRITER: 'outra-sessao' };
     j.arm();
@@ -636,5 +639,23 @@ describe('alm supersede on a workflow whose only done status is the release one;
     const v = await op.runtimeAlm(dir, null, { action: 'version', ref: 'OXE-20', version: 'none', apply: true, ...net, http: j.http });
     assert.equal(v.ok, true);
     assert.deepEqual(j.issues.get('OXE-20').fields.fixVersions, []);
+  });
+});
+
+// oxespace-00, 30/11 (OXE-585): under alm.require_apply a quick opened without --apply left the card in Backlog;
+// repeating it with --apply must resume the quick AND move and comment the card.
+describe('quick sem --apply e depois com --apply (require_apply)', () => {
+  it('a primeira vez só simula o card; repetir com --apply retoma o quick e move o card', async () => {
+    const dir = project({ require_apply: true });
+    require('node:child_process').spawnSync('git', ['init', '-q'], { cwd: dir, windowsHide: true });
+    const j = fakeJira();
+    const net = { http: j.http, env: ENV, sleep };
+    const first = await op.runtimeQuick(dir, null, { action: 'start', key: 'OXE-21', objective: 'abrir sem gravar no card', ...net });
+    assert.equal(first.alm.dry_run, true);
+    assert.deepEqual(j.writes, []);
+    const again = await op.runtimeQuick(dir, null, { action: 'start', key: 'OXE-21', objective: 'abrir sem gravar no card', apply: true, ...net });
+    assert.equal(again.resumed, true);
+    assert.equal(j.issues.get('OXE-21').fields.status.name, STATES.in_progress);
+    assert.equal(j.issues.get('OXE-21').fields.comment.comments.length, 1);
   });
 });

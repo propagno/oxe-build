@@ -248,10 +248,61 @@ function locationOf(root, branch) {
   const worktrees = git(['worktree', 'list', '--porcelain']).split(/\r?\n/).filter((l) => l.startsWith('worktree ')).length;
   const norm = (p) => path.resolve(p || '.').toLowerCase();
   const main = Boolean(gitDir && common && norm(gitDir) === norm(common));
-  return { path: top || path.resolve(root), branch: branch || null, main_checkout: main, other_worktrees: Math.max(0, worktrees - 1) };
+  // OXB-4: `path` is where the record was written (this folder's .oxe/quick), not the repository's top level
+  return { path: dirOf(path.resolve(root)), repo: top || null, branch: branch || null, main_checkout: main, other_worktrees: Math.max(0, worktrees - 1) };
+}
+
+/**
+ * oxespace-9a 30/11: on a fresh clone with no user.name/user.email anywhere, `quick commit` printed only
+ * "FAIL git commit: Author identity unknown". The effective identity of THIS repository — git config (local, then
+ * global, then system), author.* / committer.* config, and the
+ * GIT_AUTHOR_* / GIT_COMMITTER_* (and EMAIL) env vars, as git itself reads them. The identity is never set nor
+ * copied from anywhere: the message tells the person how.
+ * @returns {string[]} the missing keys ('user.name', 'user.email'); [] when author and committer are both known
+ */
+function identityGap(root, opts = {}) {
+  const spawn = opts.spawn || spawnSync;
+  const env = opts.env || process.env;
+  // one read: `git config --list` in system → global → local order; the last value of a key wins, as with --get
+  const r = spawn('git', ['config', '--list', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, env });
+  const values = new Map();
+  for (const entry of r && r.status === 0 ? String(r.stdout || '').split('\0') : []) {
+    const nl = entry.indexOf('\n');
+    if (nl > 0) values.set(entry.slice(0, nl).toLowerCase(), entry.slice(nl + 1));
+  }
+  const cfg = (k) => String(values.get(k) || '').trim();
+  const has = (v) => Boolean(String(v || '').trim());
+  const userName = cfg('user.name');
+  const userEmail = cfg('user.email');
+  const authorName = has(env.GIT_AUTHOR_NAME) || has(cfg('author.name')) || has(userName);
+  const committerName = has(env.GIT_COMMITTER_NAME) || has(cfg('committer.name')) || has(userName);
+  const authorEmail = has(env.GIT_AUTHOR_EMAIL) || has(cfg('author.email')) || has(userEmail) || has(env.EMAIL);
+  const committerEmail = has(env.GIT_COMMITTER_EMAIL) || has(cfg('committer.email')) || has(userEmail) || has(env.EMAIL);
+  const missing = [];
+  if (!authorName || !committerName) missing.push('user.name');
+  if (!authorEmail || !committerEmail) missing.push('user.email');
+  return missing;
+}
+
+function identityMessage(missing) {
+  return `sem identidade git neste repositório (falta ${missing.join('/')}): rode git config user.name "<nome>" e git config user.email "<email>" (só aqui) ou com --global (todos os repositórios); depois repita o quick commit`;
+}
+
+/** The warning line for `quick <KEY>` / `quick open`: opening does not commit, so it never refuses. null when known. */
+function identityWarning(root, opts = {}) {
+  try {
+    const missing = identityGap(root, opts);
+    return missing.length ? identityMessage(missing) : null;
+  } catch { return null; }
 }
 
 function start(root, input = {}) {
+  const idWarn = identityWarning(root, { env: input.env });
+  const withId = (out) => (idWarn ? { ...out, identity_warning: idWarn } : out);
+  return withId(startQuick(root, input));
+}
+
+function startQuick(root, input = {}) {
   const objective = String(input.objective || '').trim();
   const key = input.key ? String(input.key).toUpperCase() : null;
   if (input.stack && !key) throw new Error('o stack separa os commits pela chave do card: oxe-cc quick open <KEY> "<objetivo>"');
@@ -265,6 +316,20 @@ function start(root, input = {}) {
   }
   if (objective.length < 8) throw new Error('informe o objetivo do quick em uma frase: oxe-cc quick <KEY> "<objetivo>"');
   const branch = currentBranchOf(root, input.spawn || spawnSync);
+  // oxespace-9a 30/11 (OXB-4): a mistyped cd ran `quick OXE-581 … --apply` from C:\Users\dudu-\Estudos, a plain folder
+  // inside the home directory's repository (no commits, so no branch). The quick opened, commented and moved the card,
+  // and its record overwrote another quick's current.json there. A quick needs a branch to commit on: refused before
+  // anything is written (record or ALM). A fresh `git init` (unborn branch) is fine: its first commit is the quick's.
+  {
+    const sp = input.spawn || spawnSync;
+    const git = (args) => { const r = sp('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }); return r && r.status === 0 ? String(r.stdout || '').trim() : ''; };
+    const top = git(['rev-parse', '--show-toplevel']);
+    const nothing = 'Nada foi gravado no ALM nem em .oxe/';
+    if (!top) throw new Error(`${path.resolve(root)} não é um repositório git — rode na worktree da frente (cd <worktree>) ou passe --dir <worktree>. ${nothing}`);
+    const same = (a, b) => path.resolve(a).replace(/[\\/]+$/, '').toLowerCase() === path.resolve(b).replace(/[\\/]+$/, '').toLowerCase();
+    if (!same(top, root) && !input.allowSubdir) throw new Error(`${path.resolve(root)} não é a raiz de uma worktree: está dentro do repositório ${top}. Rode na worktree da frente (cd <worktree>) ou passe --dir <worktree>; para um projeto OXE numa subpasta do repositório, use --allow-subdir. ${nothing}`);
+    if (!branch && !git(['symbolic-ref', '--quiet', '--short', 'HEAD'])) throw new Error(`${path.resolve(root)} está com o HEAD destacado — um quick commita numa branch: git switch -c <branch> (ou a branch da frente) e repita. ${nothing}`);
+  }
   // 1.23.1 (quick stack): another card on the SAME branch joins the branch's stack (`quick open`, or `quick <KEY>` when
   // both quicks name a card); another branch, or a quick with no card, keeps the old refusal
   const sameBranch = Boolean(open && open.branch && branch && open.branch === branch);
@@ -501,6 +566,11 @@ function commit(root, input = {}) {
   }
   const message = String(input.message || '').trim();
   if (message.length < 4) throw new Error('informe a mensagem do commit (-m "<mensagem>")');
+  // oxespace-9a 30/11: no git identity here → refuse before staging anything, saying how to set it (never set it)
+  if (!input.dryRun) {
+    const missing = identityGap(root, { env: input.env });
+    if (missing.length) throw new Error(identityMessage(missing));
+  }
   // oxespace 29/11 (lane T): `quick OXE-554` was refused (OXE-553 open) and the next `quick commit -m "fix: … (OXE-554)"`
   // went silently under OXE-553's trailers. 1.23.1: the subject's card picks the quick of the stack; two open cards,
   // or a card not open here, are refused (routeMessage)
@@ -828,7 +898,15 @@ function promote(root, input = {}) {
     ];
   }
   // oxespace 29/11: `--body-file` (evidence, run ids, merge notes) goes under the generated part, which stays whole
-  if (input.bodyExtra && String(input.bodyExtra).trim()) bodyLines.push('', String(input.bodyExtra).trim());
+  if (input.bodyExtra && String(input.bodyExtra).trim()) {
+    // oxespace 30/11 (OXE-585): a body file that already says "Fecha OXE-585" got a second "Fecha" from the generated
+    // part; a Fecha/Parte de/Refs line for a key the body file names is dropped from the generated part
+    const extra = String(input.bodyExtra).trim();
+    const LINK_RE = /^\s*[-*]?\s*(Fecha|Fixes|Closes|Parte de|Refs?)\s+([A-Z][A-Z0-9]+-\d+)\b/i;
+    const named = new Set(extra.split('\n').map((l) => LINK_RE.exec(l)).filter(Boolean).map((m) => m[2].toUpperCase()));
+    for (let i = bodyLines.length - 1; i >= 0; i--) { const m = LINK_RE.exec(String(bodyLines[i])); if (m && named.has(m[2].toUpperCase())) bodyLines.splice(i, 1); }
+    bodyLines.push('', extra);
+  }
   const body = bodyLines.join('\n');
   const multiOut = multi ? { cards: cards.map((c) => ({ id: c.rec.id, key: c.rec.key, status: c.rec.status, commits: c.commits.length, partial: c.rec.key ? isPartial(c.rec.key) : false })) } : {};
   const allCommits = multi ? cards.reduce((n, c) => n + c.commits.length, 0) : commits.length;
@@ -883,4 +961,4 @@ function promote(root, input = {}) {
   };
 }
 
-module.exports = { start, done, commit, cancel, promote, switchTo, stackOf, findInStack, routeMessage, subjectKeys, ciEvidence, parseCiRef, verifyText, quicksInRange, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };
+module.exports = { start, done, commit, identityGap, identityWarning, cancel, promote, switchTo, stackOf, findInStack, routeMessage, subjectKeys, ciEvidence, parseCiRef, verifyText, quicksInRange, shortenTitle, prTitleOf, current, activeOnWorktree, baseBranchOf, currentBranchOf, list, read, exists, mirrorDirOf, trailers, commitsOf, quickMd, cardComment, newId, ID_RE };

@@ -8,7 +8,10 @@
  *   - per card: its Jira status, its merged PRs (`mergedPrsByKey`) and open PRs (`gh pr list --search <KEY>`), the CI
  *     of each open PR head (`ciOnHead` of the ship queue), the merge-train gate from the labels (queued / ready /
  *     ejected) and the open follow-ups (issue links "relates" / "is blocked by" that are not done);
- *   - a verdict: "pronto para a tag" or "faltam N: …".
+ *   - a verdict: "pronto para a tag" or "faltam N: …";
+ *   - 1.23.2 (oxespace 30/11): drift between each card's PR state and its Jira status category (`drift`,
+ *     `drift_summary`), see driftOf; a done card whose closing PR merged and whose only open PRs reference it
+ *     ("Refs" / "Parte de" / key in title or branch, no "Fecha") is a follow-up (`follow_up_prs`), not drift.
  * `release-readiness` (gates, assets, board versions) stays as it was; this is the card/PR view of the same question.
  * Side effects are injectable: `http` (Jira), `env`, `ghSpawn` (gh). Nothing is written anywhere.
  */
@@ -78,12 +81,75 @@ function gateOf(pr, tc) {
   return 'none';
 }
 
+// only for merged_not_done (code on main, board behind): a possibility, oxe-cc alm doctor checks the jira-sync runs
+const DRIFT_HINT = 'pode ser o sync do Jira atrasado: confira com oxe-cc alm doctor (verifica as execuções do jira-sync)';
+
+/**
+ * oxespace 30/11: the Jira sync failed silently for two days and `release status` echoed the stale statuses. The PR
+ * state of a card is the source of truth for "is the code in"; its Jira status category is cross-checked against it.
+ *   pr_state: open (an open PR outside the train) | queued (every open PR in the merge train) | merged | none.
+ *   drift kinds:
+ *     - merged_not_done: a PR that closes the card (Fecha / key in title or branch) merged, no PR open, card not done.
+ *       A WARNING, not a blocker: the code is on main, only the board is behind.
+ *     - done_pr_open / done_pr_queued: card done in Jira while a PR of it is still open or in the train. The open PR
+ *       still blocks the tag on its own (as in 1.23.1); drift only says that Jira ran ahead of the code.
+ *   "Parte de" PRs alone never make merged_not_done: the rest of the card may not have a PR yet.
+ *   follow_up (oxespace 30/11, 7 false drifts on the real train): the card is done, a closing PR of it merged and every
+ *   open PR only REFERENCES it (link "reference": Refs / Parte de / Relates / key in title or branch, no Fecha line).
+ *   The card went to "Na main" by its closing PR; the follow-up PR is open on its own. Not drift, and the card does
+ *   not block the tag on its own (it is ✓). The open follow-up PR still does, as its own "faltam" item (once, even
+ *   when it references several cards; not again when another blocker card of the board already lists it).
+ */
+function isFollowUp(row) {
+  return Boolean(row.done && row.open_prs.length && row.open_prs.every((p) => p.link === 'reference')
+    && row.merged_prs.some((p) => p.kind !== 'partial'));
+}
+
+function prStateOf(row) {
+  if (isFollowUp(row)) return 'follow_up';
+  if (row.open_prs.length) return row.open_prs.every((p) => p.gate === 'queued') ? 'queued' : 'open';
+  return row.merged_prs.length ? 'merged' : 'none';
+}
+
+function driftOf(row, opts = {}) {
+  const shown = row.status ? `"${row.status}"` : 'sem status';
+  if (row.pr_state === 'merged' && !row.done) {
+    const closing = row.merged_prs.filter((p) => p.kind !== 'partial');
+    if (!closing.length) return null;
+    const prs = closing.map((p) => `#${p.pr}`).join(', ');
+    // oxespace 30/11 (live check of 81a9886): minutes after a merge the card is still "Na fila" because jira-sync runs on
+    // a 15-minute cron (and on PR close). Within release.sync_grace_minutes (default 20) of the latest merge it is the
+    // sync catching up, not drift: said as such, non-blocking, and kept out of the drift list.
+    const graceMs = Math.max(0, Number(opts.graceMinutes != null ? opts.graceMinutes : 20)) * 60_000;
+    const last = Math.max(...closing.map((p) => Date.parse(p.merged_at || '') || 0));
+    const now = opts.now != null ? Number(opts.now) : Date.now();
+    if (graceMs > 0 && last > 0 && now - last < graceMs) {
+      const mins = Math.max(0, Math.round((now - last) / 60_000));
+      return { kind: 'sync_pending', blocking: false, prs: closing.map((p) => p.pr), text: `aguardando o sync do Jira: PR ${prs} mergeado há ${mins} min, card ainda ${shown}` };
+    }
+    return { kind: 'merged_not_done', blocking: false, prs: closing.map((p) => p.pr), text: `PR ${prs} mergeado, card ainda ${shown}` };
+  }
+  if (row.done && (row.pr_state === 'open' || row.pr_state === 'queued')) {
+    const prs = row.open_prs.map((p) => `#${p.pr}`).join(', ');
+    const where = row.pr_state === 'queued' ? 'na fila do trem' : 'ainda aberto';
+    return { kind: row.pr_state === 'queued' ? 'done_pr_queued' : 'done_pr_open', blocking: true, prs: row.open_prs.map((p) => p.pr), text: `card ${shown} (concluído no Jira), PR ${prs} ${where}` };
+  }
+  return null;
+}
+
 const GATE_TXT = { queued: 'na fila do trem', ready: 'pronto (fora da fila)', ejected: 'ejetado do trem', none: 'fora do trem' };
 const CI_TXT = { green: 'CI verde', red: 'CI vermelho', pending: 'CI pendente', none: 'sem CI' };
 
-/** The open follow-ups of a card from its Jira issue links. null when they could not be read. */
-async function followUps(rest, key, done) {
-  const r = await rest.request('GET', `${rest.site}/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuelinks`);
+/**
+ * The open follow-ups of a card from its Jira issue links. null when they could not be read.
+ * `sink` (optional) receives the card's own statusCategory key from the same GET: the JQL search does not return it.
+ */
+async function followUps(rest, key, done, sink) {
+  // oxespace 30/11: the same read also brings the card's status, for the PR x Jira drift check (no extra call)
+  const r = await rest.request('GET', `${rest.site}/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuelinks,status`);
+  if (sink && r && r.fields && r.fields.status && r.fields.status.statusCategory) {
+    sink.category = String(r.fields.status.statusCategory.key || '').toLowerCase() || null;
+  }
   const out = [];
   for (const link of (r && r.fields && r.fields.issuelinks) || []) {
     const t = link.type || {};
@@ -148,19 +214,34 @@ async function releaseStatus(root, version, options = {}) {
         const m = almPrs.prMarkers([pr.title, pr.headRefName, pr.body], cfg);
         if (![...m.closes, ...m.partial, ...m.bare].includes(key)) continue;
         const ci = ciState(pr);
-        row.open_prs.push({ pr: pr.number, title: pr.title || '', url: pr.url || null, head: pr.headRefOid || null, draft: Boolean(pr.isDraft), ci: ci.state, red: ci.red.map((c) => c.name), pending: ci.pending.map((c) => c.name), gate: gateOf(pr, tc) });
+        // oxespace 30/11: how the PR names the card — a "Fecha/Fixes/Closes <KEY>" line in the BODY closes it; anything
+        // else (Refs / Parte de / Relates, the key only in the title or branch) references it. The title is left out on
+        // purpose: prMarkers reads a conventional "fix: OXS-1 …" title as "Fixes OXS-1".
+        const link = almPrs.prMarkers([pr.body], cfg).closes.includes(key) ? 'closes' : 'reference';
+        row.open_prs.push({ pr: pr.number, link, title: pr.title || '', url: pr.url || null, head: pr.headRefOid || null, draft: Boolean(pr.isDraft), ci: ci.state, red: ci.red.map((c) => c.name), pending: ci.pending.map((c) => c.name), gate: gateOf(pr, tc) });
       }
     } catch (err) { errors.push(`${key}: PRs abertos: ${err.message}`); row.missing.push('PRs abertos ilegíveis'); }
+    const sink = { category: null };
     if (followUpsRead) {
-      try { row.follow_ups = await followUps(rest, key, done); } catch (err) {
+      try { row.follow_ups = await followUps(rest, key, done, sink); } catch (err) {
         // links are a bonus: one failure turns the column off with a note, it does not fail the board
         followUpsRead = false;
         notes.push(`follow-ups não lidos (${String(err.message).split('\n')[0].slice(0, 160)})`);
         row.follow_ups = null;
       }
     }
-    if (!row.done) row.missing.push(`status "${row.status || '?'}"`);
-    for (const p of row.open_prs) row.missing.push(`#${p.pr} aberto (${CI_TXT[p.ci]}, ${GATE_TXT[p.gate]})`);
+    // oxespace 30/11: statusCategory (new / indeterminate / done) when Jira gave it; a configured done state name
+    // ("Na main") still counts as done even when its category is indeterminate
+    row.status_category = sink.category;
+    if (sink.category === 'done') row.done = true;
+    row.pr_state = prStateOf(row);
+    row.follow_up_prs = row.pr_state === 'follow_up' ? row.open_prs.map((p) => p.pr) : [];
+    row.follow_up_text = row.follow_up_prs.length ? `follow-up PR aberto: ${row.follow_up_prs.map((n) => `#${n}`).join(', ')}` : null;
+    row.drift = driftOf(row, { graceMinutes: ((config && config.release) || {}).sync_grace_minutes, now: options.now });
+    // a merged closing PR with a stale card is a warning, not a "faltam" item: the code is in
+    if (!row.done && !(row.drift && (row.drift.kind === 'merged_not_done' || row.drift.kind === 'sync_pending'))) row.missing.push(`status "${row.status || '?'}"`);
+    // a follow-up PR does not hold the card back: the card is done and its closing PR is on main
+    if (!row.follow_up_prs.length) for (const p of row.open_prs) row.missing.push(`#${p.pr} aberto (${CI_TXT[p.ci]}, ${GATE_TXT[p.gate]})`);
     if (!row.done && !row.open_prs.length && !row.merged_prs.length) row.missing.push('sem PR');
     for (const f of row.follow_ups || []) row.missing.push(`follow-up ${f.key} (${f.status || '?'})`);
     row.ready = row.missing.length === 0;
@@ -170,13 +251,32 @@ async function releaseStatus(root, version, options = {}) {
   if (!cards.length) notes.push(`nenhum card na JQL — confira release.blocker_jql e o nome da versão no Jira (${jql})`);
 
   const pending = rows.filter((r) => !r.ready);
-  const ready = pending.length === 0 && errors.length === 0;
-  const parts = pending.map((r) => `${r.key} (${r.missing.join('; ')})`);
+  // the open follow-up PRs: their own items, deduped, skipped when a pending card already lists them
+  const listed = new Set(pending.flatMap((r) => (r.follow_up_prs.length ? [] : r.open_prs.map((p) => p.pr))));
+  const followUpOpen = new Map();
+  for (const r of rows) {
+    for (const p of r.follow_up_prs.length ? r.open_prs : []) {
+      if (listed.has(p.pr)) continue;
+      if (!followUpOpen.has(p.pr)) followUpOpen.set(p.pr, { ...p, keys: [] });
+      followUpOpen.get(p.pr).keys.push(r.key);
+    }
+  }
+  const followUpItems = [...followUpOpen.values()].sort((a, b) => a.pr - b.pr);
+  const ready = pending.length === 0 && followUpItems.length === 0 && errors.length === 0;
+  const parts = [
+    ...pending.map((r) => `${r.key} (${r.missing.join('; ')})`),
+    ...followUpItems.map((p) => `follow-up #${p.pr} de ${p.keys.join(', ')} (${CI_TXT[p.ci]}, ${GATE_TXT[p.gate]})`),
+  ];
   const failed = errors.length ? `${errors.length} leitura(s) falharam — o quadro está incompleto` : '';
   const verdict = ready ? 'pronto para a tag'
-    : pending.length ? `faltam ${pending.length}: ${parts.join(', ')}${failed ? ` · ${failed}` : ''}`
+    : parts.length ? `faltam ${parts.length}: ${parts.join(', ')}${failed ? ` · ${failed}` : ''}`
       : `não dá para afirmar: ${failed}`;
-  return { version: v, jql, cards: rows, follow_ups_read: followUpsRead, errors, notes, ready, verdict };
+  const syncPending = rows.filter((r) => r.drift && r.drift.kind === 'sync_pending').map((r) => ({ key: r.key, status: r.status, ...r.drift }));
+  const drift = rows.filter((r) => r.drift && r.drift.kind !== 'sync_pending').map((r) => ({ key: r.key, status: r.status, status_category: r.status_category, pr_state: r.pr_state, ...r.drift }));
+  const staleBoard = drift.some((d) => d.kind === 'merged_not_done');
+  const driftSummary = drift.length ? `${drift.length} ${drift.length === 1 ? 'card' : 'cards'} com drift entre PR e Jira${staleBoard ? ` — ${DRIFT_HINT}` : ''}` : null;
+  const followUpPrs = [...new Set(rows.flatMap((r) => r.follow_up_prs))].sort((a, b) => a - b);
+  return { version: v, jql, cards: rows, follow_ups_read: followUpsRead, errors, notes, ready, verdict, drift, drift_summary: driftSummary, sync_pending: syncPending, follow_up_prs: followUpPrs };
 }
 
-module.exports = { releaseStatus, blockerJql, gateOf, ciState, followUps, DEFAULT_BLOCKER_JQL };
+module.exports = { releaseStatus, blockerJql, gateOf, ciState, followUps, prStateOf, driftOf, isFollowUp, DEFAULT_BLOCKER_JQL };
