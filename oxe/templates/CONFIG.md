@@ -205,6 +205,22 @@ Os checks pesados (e2e, build empacotado, Android) rodam no CI do repositório n
 - `--comment --apply` põe o veredito no PR, num comentário "CI (OXE)" atualizado no lugar. É lá que o trem, a CI e as pessoas leem; um arquivo local nunca chega a eles.
 - **Falhas conhecidas do repositório:** `oxe-cc ship known-failure add "<teste>" --item <KEY> --pr <n do conserto>` grava em `<git common dir>/oxe/`. Todas as worktrees do clone veem a mesma lista, e o arquivo fica fora de qualquer checkout e de qualquer commit. A falha expira quando o PR do conserto é mergeado: o conserto entrou na main, e um vermelho depois disso é regressão. `ship known-failure prune` remove as expiradas. As entradas antigas de uma worktree (`.oxe/program`) continuam legíveis como `wt:KF-n`.
 
+## Lanes paralelas e prontidão da release (`lanes`, `release`)
+
+```json
+"lanes": { "ci_budget": 6, "base": "origin/main" },
+"release": {
+  "blocker_jql": "fixVersion = \"{version}\" AND labels = release-blocker",
+  "done_states": ["Done", "Na main", "Homologado"]
+}
+```
+
+- **`lanes.ci_budget`**: quantos despachos de CI cada lane pode fazer (`oxe-cc lanes ci-dispatched` conta um, `oxe-cc lanes budget` mostra usado/limite). Acima do limite, `ci-dispatched` avisa e sai com 3; nada mais é bloqueado. Sem a chave, não há limite. `lanes budget --set <n>` troca o limite da lane atual e `--set <n> --all` o padrão de todas; os dois ficam no registro das lanes e valem antes da chave.
+- **`lanes.base`**: a base de `lanes register` (arquivos do diff) e de `lanes conflicts`. O padrão é o primeiro que existir entre `origin/main`, `main` e `master`.
+- O registro das lanes fica em `<git common dir>/oxe/lanes.json`, ao lado das leases de agentes: todas as worktrees do clone veem o mesmo. Uma lane cuja worktree sumiu é podada no próximo `lanes list`.
+- **`release.blocker_jql`**: a JQL dos cards que seguram a tag em `oxe-cc release status <versão>`. `{version}` vira a versão como foi digitada. Sem `project` na JQL, ela é limitada ao projeto do bloco `alm`. O padrão é `fixVersion = "{version}" AND labels = release-blocker`.
+- **`release.done_states`**: os estados do Jira em que o card conta como entregue. O padrão é Done, Concluído, Closed, Fechado, Resolved, Homologado, Lançado e Released, mais os estados `integrated`, `accepted` e `released` de `alm.states`. A lista configurada substitui tudo isso.
+
 ## Origem dos commits (`origin`)
 
 Regra: nada chega a um PR sem vir do `oxe-cc runtime execute` (trailer `OXE-Task`, mais `OXE-Run`) ou de um quick registrado (`oxe-cc quick <KEY> "<objetivo>"`, trailers `OXE-Quick` e, com ALM, `OXE-Card`). As isenções são só as declaradas aqui.
