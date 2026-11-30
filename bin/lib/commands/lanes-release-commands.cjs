@@ -147,10 +147,13 @@ function createLanesReleaseCommandRegistry(deps = {}) {
               if (c.merged_prs.length) console.log(`      mergeados: ${c.merged_prs.map((p) => `#${p.pr}`).join(', ')}`);
               for (const p of c.open_prs) console.log(`      aberto #${p.pr}${p.draft ? ' (rascunho)' : ''}  CI ${CI[p.ci]}${p.red.length ? ` (${p.red.join(', ')})` : ''}  gate ${GATE[p.gate]}  ${dim}${p.title}${reset}`);
               if (c.follow_ups && c.follow_ups.length) console.log(`      follow-ups abertos: ${c.follow_ups.map((f) => `${f.key} (${f.relation || '?'}, ${f.status || '?'})`).join(', ')}`);
+              // oxespace 30/11: PR state x Jira status category
+              if (c.drift) console.log(`      ${yellow}drift:${reset} ${c.drift.text}`);
             }
             for (const n of out.notes) console.log(`  ${dim}${n}${reset}`);
             for (const e of out.errors) console.log(`  ${yellow}!${reset} ${e}`);
             console.log(out.ready ? `  ${green}✓ pronto para a tag${reset}` : `  ${red}✗${reset} ${out.verdict}`);
+            if (out.drift_summary) console.log(`  ${yellow}!${reset} ${out.drift_summary}`);
           }
           if (!out.ready) process.exitCode = 1;
         } catch (err) { fail(err && err.message ? err.message : err); }
