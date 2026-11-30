@@ -236,9 +236,7 @@ async function doctor(rest, cfg, options = {}) {
   const typeNames = ((project && project.issueTypes) || []).filter((t) => t && !t.subtask && t.name).map((t) => t.name);
   out.issue_types = typeNames;
   if (typeNames.length) out.checks.push({ name: 'tipos de item', ok: true, info: true, detail: typeNames.join(', ') });
-  const st = await rest.request('GET', `${rest.site}/rest/api/3/project/${cfg.p.project}/statuses`);
-  const statusNames = new Map();
-  for (const t of st || []) for (const s of t.statuses || []) statusNames.set(String(s.name).toLowerCase(), s);
+  const statusNames = await projectStatuses(rest, cfg.p.project);
   const mapped = alm.STAGES.filter((s) => cfg.states[s]);
   const missing = mapped.filter((s) => !statusNames.has(String(cfg.states[s]).toLowerCase()));
   check('estados', !missing.length, missing.length ? `não existem no projeto: ${missing.map((s) => `${s} → "${cfg.states[s]}"`).join(', ')}` : `${mapped.length} etapa(s) mapeada(s), todas existem`);
@@ -258,12 +256,12 @@ async function doctor(rest, cfg, options = {}) {
   const notTracked = (cfg.track || []).filter((s) => !cfg.states[s]);
   check('track', !notTracked.length, notTracked.length ? `etapas em alm.track sem estado mapeado: ${notTracked.join(', ')}` : `o OXE move ${cfg.track.join(', ') || 'nada'}`);
   try {
-    const boards = await rest.request('GET', `${rest.site}/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(cfg.p.project)}`);
-    const board = boards && boards.values && boards.values[0];
+    const boards = await projectBoards(rest, cfg.p.project);
+    // oxespace-9a 30/11: the board chosen by `alm setup` (alm.jira.board) is the one checked; else the first one
+    const board = cfg.p.board != null && cfg.p.board !== '' ? (boards.find((b) => String(b.id) === String(cfg.p.board)) || { id: cfg.p.board, name: `#${cfg.p.board}` }) : boards[0];
     if (!board) check('quadro', false, 'nenhum quadro do projeto');
     else {
-      const conf = await rest.request('GET', `${rest.site}/rest/agile/1.0/board/${board.id}/configuration`);
-      const cols = ((conf && conf.columnConfig && conf.columnConfig.columns) || []).map((c) => ({ name: c.name, statuses: (c.statuses || []).map((s) => String(s.id)) }));
+      const cols = await boardColumns(rest, board.id);
       const idOf = (name) => { const s = statusNames.get(String(name).toLowerCase()); return s ? String(s.id) : null; };
       const colIndex = (stage) => cols.findIndex((c) => c.statuses.includes(idOf(cfg.states[stage])));
       const placed = mapped.map((s) => ({ s, i: colIndex(s) }));
@@ -274,6 +272,233 @@ async function doctor(rest, cfg, options = {}) {
     }
   } catch (err) { check('quadro', false, `não deu para ler o quadro (${err.message})`); }
   return out;
+}
+
+// ── Jira reads shared by `alm doctor` and `alm setup` ─────────────────────────────────────────────────────────────
+
+/** The project's statuses, keyed by lower-case name (each one with id, name and statusCategory). */
+async function projectStatuses(rest, projectKey) {
+  const st = await rest.request('GET', `${rest.site}/rest/api/3/project/${projectKey}/statuses`);
+  const statusNames = new Map();
+  for (const t of st || []) for (const s of t.statuses || []) statusNames.set(String(s.name).toLowerCase(), s);
+  return statusNames;
+}
+
+/** The project's agile boards ({ id, name, type }). */
+async function projectBoards(rest, projectKey) {
+  const boards = await rest.request('GET', `${rest.site}/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(projectKey)}`);
+  return (boards && Array.isArray(boards.values)) ? boards.values : [];
+}
+
+/** A board's name and its columns in order, each with the ids of its statuses. */
+async function boardConfiguration(rest, boardId) {
+  const conf = await rest.request('GET', `${rest.site}/rest/agile/1.0/board/${boardId}/configuration`);
+  const columns = ((conf && conf.columnConfig && conf.columnConfig.columns) || []).map((c) => ({ name: c.name, statuses: (c.statuses || []).map((s) => String(s.id)) }));
+  return { id: conf && conf.id != null ? conf.id : boardId, name: (conf && conf.name) || null, columns };
+}
+
+async function boardColumns(rest, boardId) {
+  return (await boardConfiguration(rest, boardId)).columns;
+}
+
+// ── alm setup (oxespace-9a 30/11) ─────────────────────────────────────────────────────────────────────────────────
+// oxespace-9a 30/11: a new repo with a 3-column next-gen board had no `alm setup`; the only way without an agent was
+// hand-editing the alm block. `alm setup` reads the board's real columns and proposes alm.states / alm.track.
+
+const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// checked in this order: "Homologado" before "homolog", "Pronto para desenvolvimento" before "desenvolv"
+const SETUP_RULES = [
+  { stage: 'accepted', re: /homologad|accepted|aceit/, why: 'nome de homologado/aceito' },
+  { stage: 'staging', re: /homolog|staging|\buat\b/, why: 'nome de homologação/staging' },
+  { stage: 'released', re: /lancad|released?\b|em producao|publicad/, why: 'nome de lançado/released' },
+  { stage: 'integrated', re: /\bmain\b|merged|integr/, why: 'nome de main/merged/integrado' },
+  { stage: 'queued', re: /fila|queue/, why: 'nome de fila/queue' },
+  { stage: 'ready', re: /pronto|\bready\b/, why: 'nome de pronto/ready' },
+  { stage: 'verified', re: /test|\bqa\b|verificad/, why: 'nome de teste/QA' },
+  { stage: 'review', re: /review|revis/, why: 'nome de revisão/review' },
+  { stage: 'refinement', re: /refin/, why: 'nome de refinamento' },
+  { stage: 'grooming', re: /groom/, why: 'nome de grooming' },
+  { stage: 'in_progress', re: /progress|desenvolv|andamento|doing/, why: 'nome de desenvolvimento/em andamento' },
+];
+// the status category a stage's column usually has (breaks a tie between two columns named for the same stage)
+const STAGE_CATEGORY = { intake: 'new', grooming: 'new', refinement: 'new', ready: 'new', in_progress: 'indeterminate', review: 'indeterminate', verified: 'indeterminate', queued: 'indeterminate', integrated: 'done', staging: 'done', accepted: 'done', released: 'done' };
+
+/**
+ * Proposes alm.states from the board's columns, in order. `columns`: [{ name, status, category }] where status is the
+ * name of the column's (first) status and category its statusCategory key (new | indeterminate | done | null).
+ * Returns { states, track, mappings: [{ column, status, category, stage, reason }], unmapped: [{ column, status, category, reason }] }.
+ */
+function proposeStates(columns) {
+  const alm = require('./oxe-alm.cjs');
+  const n = columns.length;
+  const cand = columns.map((c, i) => {
+    if (i === 0) return { stage: 'intake', reason: 'primeira coluna' };
+    const name = fold(c.name);
+    const rule = SETUP_RULES.find((r) => r.re.test(name));
+    return rule ? { stage: rule.stage, reason: rule.why } : null;
+  });
+  const lost = new Map();
+  // two columns named for the same stage: the one whose category fits the stage wins, else the first
+  for (const stage of alm.STAGES) {
+    const idx = cand.map((c, i) => (c && c.stage === stage ? i : -1)).filter((i) => i >= 0);
+    if (idx.length < 2) continue;
+    const keep = idx.find((i) => columns[i].category === STAGE_CATEGORY[stage]) ?? idx[0];
+    for (const i of idx) if (i !== keep) { lost.set(i, `etapa ${stage} já ficou com a coluna "${columns[keep].name}"`); cand[i] = null; }
+  }
+  const taken = (stage) => cand.some((c) => c && c.stage === stage);
+  // columns without a name match: an in-progress category takes in_progress; the last (done) column takes integrated
+  for (let i = 1; i < n; i += 1) {
+    if (cand[i] || lost.has(i)) continue;
+    const cat = columns[i].category;
+    if (cat === 'indeterminate' && !taken('in_progress')) cand[i] = { stage: 'in_progress', reason: 'categoria "em andamento" (nome sem etapa reconhecida)' };
+    else if (i === n - 1 && (cat === 'done' || cat == null) && !taken('integrated')) cand[i] = { stage: 'integrated', reason: 'última coluna (categoria concluído), nenhuma outra ficou com integrated' };
+  }
+  // the board's columns must follow the stages' order (alm doctor checks it)
+  const mappings = [];
+  const unmapped = [];
+  let last = -1;
+  columns.forEach((c, i) => {
+    const base = { column: c.name, status: c.status, category: c.category };
+    const k = cand[i] ? alm.STAGES.indexOf(cand[i].stage) : -1;
+    if (cand[i] && k > last) { mappings.push({ ...base, stage: cand[i].stage, reason: cand[i].reason }); last = k; }
+    else unmapped.push({ ...base, reason: cand[i] ? `${cand[i].stage} viria antes de ${alm.STAGES[last]} (fora da ordem das etapas)` : (lost.get(i) || 'nome sem etapa reconhecida') });
+  });
+  const states = Object.fromEntries(mappings.map((m) => [m.stage, m.status]));
+  // the OXE moves in_progress (task started); a repository workflow usually owns the rest
+  const track = states.in_progress ? ['in_progress'] : alm.STAGES.filter((s) => states[s] && alm.STAGE_INFO[s].owner === 'oxe');
+  return { states, track, mappings, unmapped };
+}
+
+/**
+ * Reads the project and the board and proposes the states. Without `board` and with several boards, returns
+ * { needs_board: true, boards } and proposes nothing.
+ */
+async function setupPropose(rest, input) {
+  const statusNames = await projectStatuses(rest, input.project);
+  const byId = new Map([...statusNames.values()].map((s) => [String(s.id), s]));
+  let boardId = input.board != null && input.board !== '' ? String(input.board) : null;
+  let boardName = null;
+  if (!boardId) {
+    const boards = await projectBoards(rest, input.project);
+    if (!boards.length) throw new Error(`o projeto ${input.project} não tem quadro (board): crie um no Jira ou informe --board <id>`);
+    if (boards.length > 1) return { needs_board: true, boards: boards.map((b) => ({ id: b.id, name: b.name || null, type: b.type || null })) };
+    boardId = String(boards[0].id);
+    boardName = boards[0].name || null;
+  }
+  const conf = await boardConfiguration(rest, boardId);
+  if (!conf.columns.length) throw new Error(`o quadro ${boardId} não tem colunas`);
+  const columns = conf.columns.map((c) => {
+    const s = c.statuses.map((id) => byId.get(id)).find(Boolean);
+    return { name: c.name, status: s ? s.name : c.name, category: s && s.statusCategory ? s.statusCategory.key : null };
+  });
+  return { board: { id: /^\d+$/.test(boardId) ? Number(boardId) : boardId, name: conf.name || boardName }, columns, ...proposeStates(columns) };
+}
+
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Line diff of two states maps (stage: "old" → "new"). */
+function statesDiff(before, after) {
+  const alm = require('./oxe-alm.cjs');
+  const keys = [...new Set([...alm.STAGES, ...Object.keys(before || {}), ...Object.keys(after || {})])];
+  const out = [];
+  for (const k of keys) {
+    const a = before ? before[k] : undefined;
+    const b = after ? after[k] : undefined;
+    if (a === b) continue;
+    if (a === undefined) out.push(`+ ${k}: "${b}"`);
+    else if (b === undefined) out.push(`- ${k}: "${a}"`);
+    else out.push(`~ ${k}: "${a}" → "${b}"`);
+  }
+  return out;
+}
+
+/**
+ * The alm block to write: the user's keys are kept; provider, jira.project and jira.board come from the flags;
+ * states / track only when absent (or with force). A new block gets require_apply: true.
+ * Returns { block, refused, diff }.
+ */
+function setupBlock(cur, proposal, input) {
+  const alm = require('./oxe-alm.cjs');
+  const has = cur && typeof cur === 'object';
+  const curStates = has && cur.states && typeof cur.states === 'object' && Object.keys(cur.states).length ? cur.states : null;
+  const diff = curStates ? statesDiff(curStates, proposal.states) : [];
+  // the old stage names (in_review, merged) are the same mapping
+  const curCanon = curStates ? Object.fromEntries(Object.entries(curStates).map(([k, v]) => [alm.canonStage(k), v])) : null;
+  const sameStates = curCanon && sameJson(Object.fromEntries(Object.entries(curCanon).sort()), Object.fromEntries(Object.entries(proposal.states).sort()));
+  if (curStates && !sameStates && !input.force) return { block: null, refused: true, diff };
+  const jira = { ...((has && cur.jira) || {}), project: input.project, board: proposal.board.id };
+  if (!has) {
+    return { block: { provider: 'jira', program: input.program, jira, ref_label: 'program', require_apply: true, states: proposal.states, track: proposal.track }, refused: false, diff };
+  }
+  const block = { ...cur, provider: 'jira', jira };
+  if (!curStates || input.force) block.states = proposal.states;
+  if (!Array.isArray(cur.track) || input.force) block.track = proposal.track;
+  if (!cur.program) block.program = input.program;
+  return { block, refused: false, diff: sameStates ? [] : diff };
+}
+
+const SETUP_OTHER = (p) => `alm setup: ainda só para jira; para ${p}, use /oxe-alm ou edite alm em .oxe/config.json (ver oxe/templates/CONFIG.md)`;
+
+/**
+ * `oxe-cc alm setup --provider jira --project OT [--board 3] [--site URL] [--apply] [--force]`. Read-only on Jira.
+ * Without --apply (or with --dry-run) it only proposes; with --apply it merges the block into .oxe/config.json (a
+ * backup first) and runs the alm doctor checks. The token is never written: the block only names the env vars.
+ */
+async function setup(projectRoot, options = {}) {
+  const alm = require('./oxe-alm.cjs');
+  const configPath = path.join(projectRoot, '.oxe', 'config.json');
+  let raw = null;
+  let config = {};
+  if (fs.existsSync(configPath)) {
+    raw = fs.readFileSync(configPath, 'utf8');
+    try { config = JSON.parse(raw.replace(/^﻿/, '')) || {}; } catch (err) { throw new Error(`.oxe/config.json não é JSON válido (${err.message}): corrija antes do alm setup`); }
+  }
+  const curRaw = config.alm && typeof config.alm === 'object' ? config.alm : null;
+  const cur = curRaw && !['none', 'false'].includes(String(curRaw.provider || '').toLowerCase()) ? curRaw : null;
+  const provider = String(options.provider || (cur && cur.provider) || 'jira').toLowerCase().replace('_', '-');
+  if (provider !== 'jira') throw Object.assign(new Error(SETUP_OTHER(provider)), { unsupported: true });
+  const curJira = (cur && cur.jira) || {};
+  const project = String(options.project || curJira.project || '').trim().toUpperCase();
+  if (!project) throw new Error('informe a chave do projeto: oxe-cc alm setup --provider jira --project <CHAVE> (ex.: OT)');
+  const board = options.board != null && options.board !== '' ? String(options.board) : (curJira.board != null ? String(curJira.board) : null);
+  const probe = alm.almConfig({ alm: { provider: 'jira', jira: { ...curJira, project } } }, { defaultProgram: path.basename(path.resolve(projectRoot)) });
+  const siteEnv = probe.p.site_env || 'JIRA_SITE';
+  const names = [siteEnv, probe.p.email_env || 'JIRA_EMAIL', probe.p.token_env || 'JIRA_API_TOKEN'];
+  let env = alm.credentialEnv(names, options);
+  let siteNote = null;
+  if (options.site) {
+    const site = String(options.site).replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(site)) throw new Error(`--site ${options.site}: use a URL completa (ex.: https://empresa.atlassian.net)`);
+    if (String(env[siteEnv] || '').replace(/\/+$/, '') !== site) siteNote = `o site veio de --site: defina ${siteEnv}=${site} para os outros comandos alm (o config.json não guarda o site)`;
+    env = { ...env, [siteEnv]: site };
+  }
+  const problems = alm.checkConfig(probe, env);
+  if (problems.length) throw new Error(`ALM: ${problems.join('; ')} — as credenciais ficam só nas variáveis de ambiente, nunca no .oxe/config.json`);
+  const rest = alm.jiraRest(probe, { ...options, env, readOnly: true });
+  const proposal = await setupPropose(rest, { project, board });
+  const base = { provider, project, ...(siteNote ? { site_note: siteNote } : {}) };
+  if (proposal.needs_board) return { ...base, ok: false, written: false, needs_board: true, boards: proposal.boards };
+  const dryRun = Boolean(options.dryRun || !options.apply);
+  const { block, refused, diff } = setupBlock(cur, proposal, { project, program: probe.program, force: options.force });
+  const out = { ...base, ok: !refused, board: proposal.board, columns: proposal.columns, mappings: proposal.mappings, unmapped: proposal.unmapped, states: proposal.states, track: proposal.track, block, diff, existing: Boolean(cur), written: false, dry_run: dryRun };
+  if (refused) return { ...out, refused: true, current_states: cur.states };
+  if (dryRun) return out;
+  if (cur && sameJson(cur, block)) {
+    const same = await doctor(rest, alm.almConfig({ ...config, alm: block }, { defaultProgram: path.basename(path.resolve(projectRoot)) }), { ...options, projectRoot, env });
+    return { ...out, ok: same.ok, unchanged: true, doctor: same };
+  }
+  let backup = null;
+  if (raw != null) {
+    backup = `${configPath}.bak-alm-setup-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}`;
+    fs.writeFileSync(backup, raw);
+  }
+  // the other keys of config.json stay as they were (and where they were)
+  const next = curRaw ? Object.fromEntries(Object.entries(config).map(([k, v]) => [k, k === 'alm' ? block : v])) : { ...config, alm: block };
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  const dr = await doctor(rest, alm.almConfig(next, { defaultProgram: path.basename(path.resolve(projectRoot)) }), { ...options, projectRoot, env });
+  return { ...out, ok: dr.ok, written: true, backup: backup ? path.relative(projectRoot, backup) : null, doctor: dr };
 }
 
 // ── the repository's Jira sync workflow (oxespace 30/11) ─────────────────────────────────────────────────────────
@@ -349,4 +574,4 @@ function updateRepoSecret(root, name, options = {}) {
   return { ...check, ok: true, detail: `gh secret set ${name}: atualizado com o token local (valor enviado por stdin)` };
 }
 
-module.exports = { logUsage, usageReport, intake, versionEnsure, doctor, setPriority, bugIssueType, KINDS, syncWorkflowCheck, jiraRefusals, workflowsUsingSecret, updateRepoSecret };
+module.exports = { logUsage, usageReport, intake, versionEnsure, doctor, setPriority, bugIssueType, KINDS, syncWorkflowCheck, jiraRefusals, workflowsUsingSecret, updateRepoSecret, projectStatuses, projectBoards, boardConfiguration, boardColumns, proposeStates, setupPropose, setupBlock, statesDiff, setup };

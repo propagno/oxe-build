@@ -559,9 +559,15 @@ function createAlmRefineRuntime(deps) {
     const lib = require('../oxe-alm.cjs');
     const admin = require('../oxe-alm-admin.cjs');
     if (options.action === 'usage') return admin.usageReport(projectRoot);
+    // oxespace-9a 30/11: `alm setup` builds the alm block of THIS project's .oxe/config.json (never an inherited one)
+    if (options.action === 'setup') {
+      const out = await admin.setup(projectRoot, options);
+      if (out.written) appendEvent(projectRoot, activeSession, { type: 'AlmSetup', payload: { project: out.project, board: out.board && out.board.id, stages: Object.keys(out.states || {}) } });
+      return out;
+    }
     const { config } = readAlmProjectConfig(projectRoot, activeSession, options);
     const cfg = lib.almConfig(config, { defaultProgram: path.basename(path.resolve(projectRoot)) });
-    if (!cfg) throw new Error('ALM não configurado: veja o exemplo em oxe/templates/CONFIG.md (seção ALM) ou rode /oxe-alm setup');
+    if (!cfg) throw new Error('ALM não configurado: rode oxe-cc alm setup --provider jira --project <CHAVE> (ou veja o exemplo em oxe/templates/CONFIG.md, seção ALM)');
     if (cfg.provider !== 'jira') throw new Error(`alm ${options.action}: por enquanto só Jira`);
     const env = options.env || process.env;
     const problems = lib.checkConfig(cfg, env);

@@ -45,6 +45,8 @@ function createAlmCommandRegistry(deps = {}) {
     // 1.21.2: help for the alm group and each subcommand (alm --help, alm <sub> --help).
     if (command === 'alm' && (argv.includes('--help') || argv.includes('-h'))) {
       const H = {
+        // oxespace-9a 30/11: the block of .oxe/config.json from the board's real columns, without an agent
+        setup: ['oxe-cc alm setup --provider jira --project <CHAVE> [--board <id>] [--site https://x.atlassian.net] [--force] [--dry-run|--apply]', 'monta o bloco "alm" do .oxe/config.json lendo os status do projeto e as colunas do quadro (só leitura no Jira): propõe alm.states e alm.track pelas colunas reais, com o motivo de cada etapa e as colunas sem etapa. Sem --apply só mostra o bloco e não grava nada; com --apply mescla no config.json (backup antes, as outras chaves ficam), roda as checagens do alm doctor e não troca um alm.states existente sem --force. Credenciais só pelas variáveis de ambiente (JIRA_SITE, JIRA_EMAIL, JIRA_API_TOKEN), nunca no arquivo. Por enquanto só jira', 'oxe-cc alm setup --provider jira --project OT --board 3'],
         status: ['oxe-cc alm status', 'provedor, transporte, itens ligados, pendências e fila do MCP', 'oxe-cc alm status'],
         doctor: ['oxe-cc alm doctor [--update-secret]', 'só leitura: credenciais, projeto, tipos de item, cada etapa de alm.states existe no Jira, as colunas do quadro estão na ordem e o último run do workflow alm.sync_workflow (padrão jira-sync.yml, lido pelo gh) não teve 401/403/404 do Jira. --update-secret grava o token local no secret do repositório (gh secret set, valor por stdin)', 'oxe-cc alm doctor'],
         priority: ['oxe-cc alm priority <CHAVE> <nome> [--dry-run]', 'troca a prioridade de um card (validada contra as prioridades do Jira, conferida por GET; só o escritor)', 'oxe-cc alm priority OXE-292 High'],
@@ -81,19 +83,20 @@ function createAlmCommandRegistry(deps = {}) {
           else if (almCfg.require_apply === true) mode = 'Escrita neste projeto: simulação por padrão (alm.require_apply: true) — grave com --apply; --dry-run só simula.';
           else mode = 'Escrita neste projeto: grava direto (alm.require_apply ausente ou false) — --dry-run simula; --apply é aceito.';
         } catch { mode = 'Escrita: com alm.require_apply: true é simulação até passar --apply; --dry-run sempre simula.'; }
-        const readOnlySub = ['status', 'doctor', 'queue', 'metrics', 'usage'].includes(sub);
+        // setup writes .oxe/config.json, never the ALM: the ALM write mode does not apply to it
+        const readOnlySub = ['status', 'doctor', 'queue', 'metrics', 'usage', 'setup'].includes(sub);
         console.log(`\n  ${u}\n\n  ${what}\n\n  Exemplo: ${ex}\n${readOnlySub ? '' : `  ${mode}\n`}  Todos aceitam --dir <projeto> e --json; escrita no ALM só com OXE_ALM_WRITER (alm.writer). Config: oxe/templates/CONFIG.md, seção ALM.\n`);
       } else {
         console.log('\n  oxe-cc alm <subcomando> — Jira / Azure DevOps (REST ou MCP)\n');
         for (const [k, [, what]] of Object.entries(H)) console.log(`    ${k.padEnd(9)} ${what}`);
-        console.log('\n  Relacionados: oxe-cc trace [publish] (rastreabilidade) · /oxe-alm (setup guiado)\n  oxe-cc alm <subcomando> --help mostra uso e exemplo. Config: oxe/templates/CONFIG.md, seção ALM.\n');
+        console.log('\n  Começar: oxe-cc alm setup --provider jira --project <CHAVE> (bloco alm pelas colunas do quadro) · /oxe-alm (setup guiado por um agente)\n  Relacionados: oxe-cc trace [publish] (rastreabilidade)\n  oxe-cc alm <subcomando> --help mostra uso e exemplo. Config: oxe/templates/CONFIG.md, seção ALM.\n');
       }
       return;
     }
 
     // `alm version <KEY> <versão>` (a card's fix version) goes to the alm handler below; `alm version ensure` stays here
     const almVersionSet = command === 'alm' && argv[0] === 'version' && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(argv[1] || '');
-    if (command === 'alm' && ['intake', 'doctor', 'version', 'usage', 'priority'].includes(argv[0]) && !almVersionSet) {
+    if (command === 'alm' && ['intake', 'doctor', 'version', 'usage', 'priority', 'setup'].includes(argv[0]) && !almVersionSet) {
       const action = argv[0];
       const o = { dir: process.cwd(), json: false };
       let i = action === 'version' && argv[1] === 'ensure' ? 2 : 1;
@@ -111,6 +114,9 @@ function createAlmCommandRegistry(deps = {}) {
         else if (a === '--fix-lint' && action === 'intake') o.fixLint = true;
         else if (a === '--template' && action === 'intake' && argv[i + 1]) o.template = String(argv[++i]);
         else if (a === '--update-secret' && action === 'doctor') o.updateSecret = true;
+        // oxespace-9a 30/11: alm setup
+        else if (a === '--force' && action === 'setup') o.force = true;
+        else if (['--provider', '--project', '--board', '--site'].includes(a) && action === 'setup' && argv[i + 1]) o[a.slice(2)] = String(argv[++i]);
         else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
         else if (['--type', '--summary', '--epic', '--version', '--labels', '--from', '--ref', '--release-date', '--priority'].includes(a) && argv[i + 1]) o[a === '--release-date' ? 'releaseDate' : a.slice(2)] = String(argv[++i]);
         else if (!a.startsWith('-') && action === 'version' && !o.name && !fs.existsSync(a)) o.name = a;
@@ -132,7 +138,36 @@ function createAlmCommandRegistry(deps = {}) {
       try {
         const out = await oxeOperational.runtimeAlmAdmin(o.dir, null, { action, ...o });
         if (o.json) { console.log(JSON.stringify({ oxeAlmAdminSchema: 1, action, ...out }, null, 2)); if (out.ok === false) process.exitCode = 1; return; }
-        if (action === 'doctor') {
+        if (action === 'setup') {
+          // oxespace-9a 30/11: each mapping with its reason and the columns left out, so the human can adjust
+          if (out.site_note) console.log(`  ${yellow}!${reset} ${out.site_note}`);
+          if (out.needs_board) {
+            console.log(`  o projeto ${out.project} tem ${out.boards.length} quadros; escolha um com --board <id>:`);
+            for (const b of out.boards) console.log(`    ${String(b.id).padEnd(6)} ${vb(b.name || '—')}${b.type ? ` ${dim}(${b.type})${reset}` : ''}`);
+            console.log(`  nada gravado — rode de novo com --board <id>`);
+            process.exitCode = 1;
+            return;
+          }
+          const cat = { new: 'a fazer', indeterminate: 'em andamento', done: 'concluído' };
+          console.log(`  ${out.project} · quadro ${out.board.id}${out.board.name ? ` "${vb(out.board.name)}"` : ''} · ${out.columns.length} coluna(s)`);
+          for (const m of out.mappings) console.log(`  ${green}→${reset} ${m.stage.padEnd(11)} "${vb(m.column)}"${m.status !== m.column ? ` (status "${vb(m.status)}")` : ''}${m.category ? ` ${dim}[${cat[m.category] || m.category}]${reset}` : ''} — ${m.reason}`);
+          for (const u of out.unmapped) console.log(`  ${yellow}?${reset} ${'sem etapa'.padEnd(11)} "${vb(u.column)}"${u.category ? ` ${dim}[${cat[u.category] || u.category}]${reset}` : ''} — ${u.reason}`);
+          console.log(`  track: ${out.track.length ? out.track.join(', ') : '(nenhuma etapa)'}${out.states.in_progress ? '' : ` ${yellow}— nenhuma coluna virou in_progress; ajuste alm.states/alm.track${reset}`}`);
+          if (out.refused) {
+            console.log(`  ${red}✗${reset} .oxe/config.json já tem alm.states diferente; nada gravado. Diferença (atual → proposto):`);
+            for (const d of out.diff) console.log(`      ${d}`);
+            console.log(`  ajuste à mão, ou rode com --force para trocar alm.states e alm.track pelos propostos`);
+            process.exitCode = 1;
+            return;
+          }
+          console.log(`\n  "alm": ${JSON.stringify(out.block, null, 2).split('\n').join('\n  ')}\n`);
+          if (out.diff && out.diff.length) { console.log(`  alm.states (atual → proposto, --force):`); for (const d of out.diff) console.log(`      ${d}`); }
+          if (out.dry_run) { console.log(`  ensaio: nada gravado em .oxe/config.json — rode de novo com --apply para gravar o bloco acima`); return; }
+          console.log(out.unchanged ? `  ${dim}= .oxe/config.json já tem este bloco alm: nada gravado${reset}` : `  ${green}✓${reset} bloco alm gravado em .oxe/config.json${out.backup ? ` (backup: ${out.backup})` : ''}`);
+          console.log('  checagens do alm doctor:');
+          for (const c of out.doctor.checks) console.log(`  ${c.ok ? `${green}✓${reset}` : c.info ? `${yellow}!${reset}` : `${red}✗${reset}`} ${c.name}: ${c.detail}`);
+          if (!out.doctor.ok) process.exitCode = 1;
+        } else if (action === 'doctor') {
           for (const c of out.checks) console.log(`  ${c.ok ? `${green}✓${reset}` : c.info ? `${yellow}!${reset}` : `${red}✗${reset}`} ${c.name}: ${c.detail}`);
           if (!out.ok) process.exitCode = 1;
         } else if (action === 'usage') {

@@ -96,7 +96,7 @@ As credenciais nunca ficam no arquivo: o bloco diz o **nome** da variável de am
 |---|---|
 | `provider` | `jira`, `azure-devops` ou `none`. |
 | `transport` | `rest` (padrão): o `oxe-cc` fala com a API, e o token fica na variável de ambiente. `mcp`: sem token. O `oxe-cc` põe as escritas na fila `.oxe/program/alm-mcp-queue.json`, e o agente as executa com as ferramentas MCP do Jira ou do Azure DevOps ligadas à sessão (`oxe-cc alm queue` e `alm ack`). A fila só anda com um agente na sessão. Ver `oxe/workflows/references/product-docs-alm.md`. |
-| `jira` | `project` (chave), `site_env` / `email_env` / `token_env` (padrão `JIRA_SITE`, `JIRA_EMAIL`, `JIRA_API_TOKEN`), `types` (`{ "epic": "Epic", "story": "Story", "task": "Task", "bug": "Task" }`), `bug_label` (padrão `bug`). |
+| `jira` | `project` (chave), `site_env` / `email_env` / `token_env` (padrão `JIRA_SITE`, `JIRA_EMAIL`, `JIRA_API_TOKEN`), `types` (`{ "epic": "Epic", "story": "Story", "task": "Task", "bug": "Task" }`), `bug_label` (padrão `bug`), `board` (id do quadro que o `alm doctor` confere; sem ele, o primeiro quadro do projeto). `oxe-cc alm setup --provider jira --project <CHAVE> [--board <id>]` monta o bloco lendo as colunas reais (grava só com `--apply`). |
 | `azure_devops` | `project`, `org_env` / `token_env` (padrão `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_EXT_PAT`), `types` (`User Story`, `Task`, `Bug`), `area_path`, `iteration_path`. |
 | `program` | Entra no rótulo de idempotência `ref-<programa>-<ref>` (ex.: `ref-152code-F2-T5`). Padrão: o nome da pasta do projeto. |
 | `epic` | Pai das histórias e tarefas: uma chave ou uma por fase (`{ "F1": "OXE-4" }`). Sem ela, o `alm push` cria o épico a partir do título do PRD. |
