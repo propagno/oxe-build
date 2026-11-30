@@ -4,6 +4,27 @@ Todas as versões seguem [Semantic Versioning](https://semver.org/). As mudança
 
 ---
 
+## [1.23.2] — 2026-11-30
+
+Lacunas do uso real da 1.23.1 no OxeSpace, durante a reta final da 1.6.3: o sync do Jira ficou dois dias parado sem ninguém ver, um push num PR já na fila invalidou o pr:ready e o intake terminava em erros crus do Jira.
+
+### Trem de merge
+- O hook `runtime pre-push` recusa um push numa branch cujo PR está na fila do trem (rótulo da fila, padrão `na-fila`): o push invalidaria o pr:ready. Para passar, use `OXE_ALLOW_QUEUED_PUSH=1` com um `OXE_QUEUED_PUSH_REASON` não vazio; o motivo fica em `<git common dir>/oxe/queued-pushes.ndjson`. A checagem faz uma chamada `gh pr view` por branch, com 8 s de limite. Sem `gh`, offline, sem PR, num push de tag ou num push sem refs, o push passa.
+- Depois desse push liberado, o `ship requeue <pr> --apply` espera o CI do head novo (de 30 em 30 s, até 45 min), recusa na hora se ele ficar vermelho, remarca o pr:ready e mantém o PR na fila.
+- `ship watch [--prs 1306,1310] [--interval 60] [--once] [--auto-ready]` acompanha o trem. Sem `--prs`, observa os PRs abertos com o rótulo da fila. Imprime uma linha por evento: mergeado, fechado, ejetado, head novo, CI verde ou vermelho no head, rótulo posto ou tirado. Num PR ejetado, a linha traz o motivo do comentário `merge-train: left the queue:` e, quando há, o job que falhou com a primeira linha de erro. Com `--auto-ready`, um head novo com o CI todo verde é remarcado pelo mesmo caminho do `ship queue`, uma vez por head. Sem a flag, nada é remarcado nem rerrotulado.
+
+### Release e sync do Jira
+- `release status <versão>` cruza o estado do PR de cada card (mergeado, na fila, aberto, nenhum) com a categoria do status no Jira. Cada divergência sai numa linha `drift:`, como "PR #1306 mergeado, card ainda Em desenvolvimento". No fim, uma linha de resumo aponta `oxe-cc alm doctor`. Um card com o PR que o fecha já mergeado deixa de contar em "faltam N" e aparece como drift, porque o código já está na main. Um PR "Parte de" sozinho não conta como drift.
+- `alm doctor` lê a última execução do workflow de sync (`alm.sync_workflow`, padrão `jira-sync.yml`) pelo `gh`. Respostas 401, 403 ou 404 da API REST do Jira no log reprovam a checagem e apontam o secret do repositório (`JIRA_API_TOKEN`) como provável causa. Sem `gh`, sem o workflow ou sem execução, é só uma nota.
+- Quando algum workflow usa `secrets.JIRA_API_TOKEN`, o `alm doctor` lembra de atualizar o secret junto com o token local. `alm doctor --update-secret` roda `gh secret set JIRA_API_TOKEN` com o token pela entrada padrão, depois que a credencial local passa. O token nunca vai na linha de comando nem na saída.
+
+### Intake
+- `alm intake --version <v>` confere se a versão existe antes de gravar qualquer coisa. Se ela não existe, o intake para com "versão 1.6.4 não existe no projeto … — rode oxe-cc alm version ensure 1.6.4 ou use --ensure-version". O `--ensure-version` cria a versão antes do intake.
+- O lint do intake lista todos os erros por inteiro, um por linha, sem "…".
+- `alm intake --template <story|bug|task|epic>` imprime o esqueleto que o lint aceita. Não grava nada nem precisa do ALM configurado.
+- O `Teste:` (e o `Risco:`) de um critério é lido depois de qualquer separador (`·`, `.`, `—`, `-`, `;`, `|`) ou na linha seguinte. `--fix-lint` normaliza o separador no arquivo do `--from`.
+- `alm intake --type bug` num projeto sem o tipo Bug diz "projeto … sem tipo Bug: criado como Task + rótulo bug", e o JSON traz `type_fallback`. O `alm doctor` lista os tipos de item do projeto.
+
 ## [1.23.1] — 2026-11-29
 
 Correções que saíram do benchmark de 29/11/2026 (OXE 1.23.0 contra GitHub Spec Kit 1.4.5, OpenSpec 2.2.0, GSD Core 1.23.0 e Claude Code puro, no produto Restitui) e da avaliação do código da 1.23.0. O OXE foi o único com 82/82 no oráculo oculto, mas o bench expôs falhas nas bordas do fluxo: o CR, o próximo passo, as aprovações e o peso do `.oxe/`.
