@@ -25,6 +25,10 @@ Depois que a spec foi aprovada (`oxe-cc spec approve`), nada se edita à mão em
 | "pausa tudo" / "pode seguir" | `oxe-cc runtime pause --reason "…"` / `oxe-cc runtime resume` |
 | "fecha a fase pelo CI, sem verify final" | `oxe-cc runtime ci --attach <run>`, depois `oxe-cc runtime program close --by-ci --by … --reason …` (ou `delivery.close: "ci"` no config, e o próximo passo guia) |
 
+## Teste congelado precisa mudar
+
+Um teste de aceite congelado só muda por CR de teste: `oxe-cc cr open <KEY|CR-id> --test <arquivo> [--assertion "<nome ou linhas>"]… --reason "…" [--card <KEY>]` registra o pedido pendente (arquivos, asserções, motivo). Quem aprova é a pessoa (PO ou tech lead), no terminal dela: `oxe-cc cr approve <id> --by po|tl [--apply]` — o hook bloqueia o agente; mostre o comando e peça que ela rode. A aprovação carimba `OXE-CR: <id> · aprovado por …` no cabeçalho de cada teste; depois disso a edição do teste é aceita no `runtime commit-task` (registrada como `plan amend-test --reason <id>`). Sem CR aprovado, continua `acceptance_tampered`. Decisão do PO/TL tomada no card: `oxe-cc decision "<texto>" --by po|tl --card <KEY> --apply` (também só a pessoa; o agente propõe com `decision add --proposed`).
+
 ## Quando algo falhou
 
 Rode `oxe-cc status` (ou `/oxe`). O próximo passo lê os estados de falha e dá o comando exato, por ordem de urgência:
