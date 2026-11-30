@@ -458,6 +458,11 @@ function sectionsOf(md) {
  * (or fallback `(plano: A14, <programa>)` inside the criterion text). `Risco` feeds the SPEC's Risco column.
  * @returns {Array<{ id: string, spec_id: string|null, spec_program: string|null, plan_ref: { spec_id: string, program: string|null }|null, text: string, test: string|null, risk: string|null, line: number }>}
  */
+// The separator before a criterion's field ("· Teste:", ". Teste:", "— Teste:", "- Teste:", "; Teste:", "| Teste:")
+const FIELD_MARKER_RE = /\s*(?:·|\.|—|–|-|;|\|)\s*(Teste|Risco)\s*:/i;
+// A test on the line right after its criterion: "Teste: …", optionally led by one of the separators
+const NEXT_LINE_TEST_RE = /^\s*(?:(?:·|\.|—|–|-|;|\||\*)\s*)?Teste\s*:\s*(.*)$/i;
+
 function parseCriteria(md) {
   const sec = sectionsOf(md);
   const name = sec.has('Critérios de aceite') ? 'Critérios de aceite' : 'Critérios de correção';
@@ -485,6 +490,12 @@ function parseCriteria(md) {
     const h = /^##\s+(.*)$/.exec(line);
     if (h) { inside = h[1].trim() === name; return; }
     if (!inside) return;
+    // oxespace 30/11: the "Teste:" of a criterion may sit alone on the next line ("  Teste: file › name")
+    const prev = out[out.length - 1];
+    if (prev && !prev.test && prev.line === i - 1) {
+      const cont = NEXT_LINE_TEST_RE.exec(line);
+      if (cont) { prev.test = cont[1].trim() || null; prev.test_line = i; return; }
+    }
     const m = /^\s*(?:\d+[.)]|[-*])\s+(?:\*\*(CA-\d+)(?:\s*\((?:([A-Za-z0-9][A-Za-z0-9._-]*):)?([AG]\d+(?:\.\d+)*)\))?\*\*|(CA-\d+)(?:\s*\((?:([A-Za-z0-9][A-Za-z0-9._-]*):)?([AG]\d+(?:\.\d+)*)\))?)(?:\s*\((?:([A-Za-z0-9][A-Za-z0-9._-]*):)?([AG]\d+(?:\.\d+)*)\))?\s*[—–:-]\s*(.*)$/.exec(line);
     if (!m) return;
     const id = m[1] || m[4];
@@ -493,7 +504,8 @@ function parseCriteria(md) {
     const rest = m[9];
     // Split on explicit field delimiters (`· Teste:` / `· Risco:`) rather than stopping at any middle dot `·`,
     // so test titles containing `·` (e.g. `"{project} · OxeQuery"`) and criterion text with `·` stay intact.
-    const markerRe = /\s*·\s*(Teste|Risco)\s*:/gi;
+    // oxespace 30/11: "… . Teste: file › name" was refused for wanting "· Teste:" — any separator is taken
+    const markerRe = new RegExp(FIELD_MARKER_RE.source, 'gi');
     const markers = [];
     let mm;
     while ((mm = markerRe.exec(rest))) {
@@ -528,6 +540,66 @@ function parseCriteria(md) {
     });
   });
   return out;
+}
+
+/**
+ * `alm intake --fix-lint` (oxespace 30/11): every criterion's field separator becomes " · " ("… . Teste: x" →
+ * "… · Teste: x") and a "Teste:" alone on the next line joins its criterion. Keeps the file's line endings.
+ * @returns {{ md: string, changed: number }}
+ */
+function normalizeCriteriaSeparators(md) {
+  const src = String(md);
+  const eol = /\r\n/.test(src) ? '\r\n' : '\n';
+  const lines = src.replace(/\r\n/g, '\n').split('\n');
+  const drop = new Set();
+  let changed = 0;
+  for (const c of parseCriteria(src)) {
+    const line = lines[c.line];
+    // only after the criterion's own "— " (the CA prefix keeps its dash)
+    const head = /^\s*(?:\d+[.)]|[-*])\s+(?:\*\*)?CA-\d+(?:\s*\([^)]*\))?(?:\*\*)?(?:\s*\([^)]*\))?\s*[—–:-]\s*/.exec(line);
+    const cut = head ? head[0].length : 0;
+    const tail = line.slice(cut).replace(new RegExp(FIELD_MARKER_RE.source, 'gi'), (m0, k) => (/^\s*·\s*\S+\s*:$/.test(m0) ? m0 : ` · ${k}:`));
+    let next = line.slice(0, cut) + tail;
+    if (c.test_line != null) {
+      next = `${next.replace(/\s+$/, '')} · Teste: ${c.test}`;
+      drop.add(c.test_line);
+    }
+    if (next !== line) { lines[c.line] = next; changed += 1; }
+  }
+  return { md: lines.filter((_, i) => !drop.has(i)).join(eol), changed };
+}
+
+/**
+ * `alm intake --template <story|bug|task|epic>` (oxespace 30/11): the markdown the lint accepts — every section of the
+ * type, the required ones with a placeholder in the accepted shape. Prints only; nothing is written.
+ */
+function intakeTemplate(kind) {
+  const k = String(kind || '').toLowerCase();
+  if (!SECTIONS[k]) throw new Error(`--template ${kind || '(vazio)'}: use story | task | bug | epic`);
+  const ca = '1. **CA-1** — Dado <contexto>, quando <ação>, então <resultado medido, com número ou limiar> · Teste: <arquivo › nome do teste>';
+  const fill = {
+    'História': ['Como <papel>, quero <capacidade>, para <benefício>.'],
+    'Critérios de aceite': [ca],
+    'Critérios de correção': [ca],
+    'Regras de negócio': ['- **RN-1** — <regra>'],
+    'Regras técnicas': ['- **RT-1** — <arquivos, contratos, migração, testes afetados>'],
+    'Fora de escopo': ['- <o que esta entrega NÃO faz>'],
+    'Definição de pronto': ['- Critérios com teste verde no CI', '- PR revisado'],
+    'Passos para reproduzir': ['1. <passo>'],
+    'Resultado esperado': ['<o que deveria acontecer>'],
+    'Resultado obtido': ['<o que acontece>'],
+    'Teste de regressão': ['<o teste que falha antes da correção e passa depois>'],
+    Objetivo: ['<o resultado desta entrega>'],
+    Escopo: ['- <item>'],
+    'Métricas de sucesso': ['- **M-1** — <métrica> (linha de base, meta)'],
+    'Perguntas em aberto': ['- (nenhuma)'],
+  };
+  const out = [`<!-- oxe-cc alm intake --template ${k}: troque cada <…>; as seções opcionais podem sair. Teste: aceita "·", ".", "—", "-", ";" ou "|" antes, ou a linha seguinte -->`, ''];
+  for (const s of SECTIONS[k]) {
+    const req = (REQUIRED[k] || []).includes(s);
+    out.push(`## ${s}`, '', ...(fill[s] || [req ? '<obrigatória>' : '<opcional>']), '');
+  }
+  return out.join('\n');
 }
 
 /** Writes `(A14)` or `(prog:A14)` into the CA lines that got a SPEC criterion. */
@@ -1118,4 +1190,4 @@ function lintCardCriteriaAgainstPrograms(md, key, primaryEntry, options = {}) {
   return { errors, warnings, programs: [...checkedPrograms] };
 }
 
-module.exports = { TBC_RE, parseCriteria, setSpecIds, collect, skeleton, lintSpec, apply, mdToAdf, adfToText, descriptionBody, kindOf, sectionsOf, dirs, hash, SECTIONS, REQUIRED, discoverProjectArtifacts, formatArtifactRefs, discoverProgramCatalog, resolveProgramSpec, resolveCardProgram, lintCardCriteriaAgainstPrograms };
+module.exports = { TBC_RE, parseCriteria, setSpecIds, normalizeCriteriaSeparators, intakeTemplate, collect, skeleton, lintSpec, apply, mdToAdf, adfToText, descriptionBody, kindOf, sectionsOf, dirs, hash, SECTIONS, REQUIRED, discoverProjectArtifacts, formatArtifactRefs, discoverProgramCatalog, resolveProgramSpec, resolveCardProgram, lintCardCriteriaAgainstPrograms };
