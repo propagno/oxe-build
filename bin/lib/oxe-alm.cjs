@@ -35,6 +35,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 /**
  * The canonical stages of a card, in order. Each project maps them to its own board's column names (alm.states); a
@@ -96,6 +97,8 @@ function almConfig(config, options = {}) {
     dry_run: a.dry_run === true,
     // OXB-G13: write only with an explicit --apply; without it every writing command is a simulation
     require_apply: a.require_apply === true,
+    // 1.23.1: the same comment text on the same card within N minutes is not posted twice (0 = off)
+    comment_dedupe_minutes: a.comment_dedupe_minutes != null ? Number(a.comment_dedupe_minutes) : 10,
     // the intake label: ref-<program>-<ref> (default; push refs like F2-T5 repeat across programs) or, with "plain",
     // ref-<ref> for intake ids that are unique by themselves (ref-TOKENS-1-CAMADA, the board convention)
     ref_label: a.ref_label === "plain" ? "plain" : "program",
@@ -1383,7 +1386,23 @@ async function comment(programDir, cfg, refOrKey, text, options = {}) {
     enqueue(programDir, [{ id: `comment:${link.ref}:${Date.now().toString(36)}`, op: 'comment', ref: link.ref, key: link.key, comments: [String(text)] }]);
     return { ref: link.ref, key: link.key, queued: true };
   }
+  // oxespace 29/11 (lane A): a rerun of the same `alm comment` posted a DUPLICATE on OXE-572. The same text on the same
+  // card within alm.comment_dedupe_minutes (default 10) is not posted again, unless options.force.
+  const ledgerFile = path.join(programDir, 'alm-comments.ndjson');
+  const digest = crypto.createHash('sha256').update(String(text).replace(/\r\n/g, '\n').trim()).digest('hex').slice(0, 16);
+  const windowMs = Math.max(0, Number(cfg.comment_dedupe_minutes != null ? cfg.comment_dedupe_minutes : 10)) * 60_000;
+  if (!options.force && windowMs > 0) {
+    let rows = [];
+    try { rows = fs.readFileSync(ledgerFile, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { rows = []; }
+    const now = Date.now();
+    const twin = rows.reverse().find((r) => r.key === link.key && r.hash === digest && now - Date.parse(r.at) < windowMs);
+    if (twin) return { ref: link.ref, key: link.key, commented: false, duplicate: true, previous_at: twin.at };
+  }
   await prov.comment(link.key, String(text), { markdown: options.markdown === true });
+  try {
+    fs.mkdirSync(programDir, { recursive: true });
+    fs.appendFileSync(ledgerFile, `${JSON.stringify({ key: link.key, hash: digest, at: new Date().toISOString() })}\n`);
+  } catch { /* the comment is posted; the ledger is only the duplicate guard */ }
   return { ref: link.ref, key: link.key, commented: true };
 }
 

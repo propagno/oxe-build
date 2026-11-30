@@ -257,6 +257,8 @@ function createAlmCommandRegistry(deps = {}) {
         else if (a === '--first-push') o.firstPush = true;
         else if (a === '--with-prs') o.withPrs = true;
         else if (a === '--state' && argv[i + 1] != null) o.state = String(argv[++i]);
+        // 1.23.1: alm comment posts again a text it already posted on the card within alm.comment_dedupe_minutes
+        else if (a === '--force' && sub === 'comment') o.force = true;
         else if (a === '--max' && sub === 'search' && argv[i + 1]) o.max = Number(argv[++i]);
         else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
         // the worktree whose .oxe/config.json has the "alm" block (default: inherited as `quick` does)
@@ -380,7 +382,14 @@ function createAlmCommandRegistry(deps = {}) {
         } else if (sub === 'comment') {
           // the comment is the user's text: shown as written, never rewritten by the plain writer
           if (out.planned) console.log(`  ${yellow}(simulação)${reset} comentaria em ${out.planned.key}: ${vb(out.planned.comment)}\n  ${dim}nada foi gravado no ALM; para gravar, rode com --apply${o.dryRun ? ' e sem --dry-run' : ''}${reset}`);
-          else console.log(out.queued ? `  ${cyan}⇢${reset} ${out.key}: comentário na fila do MCP (oxe-cc alm queue)` : `  ${green}✓${reset} ${out.key}: comentado${o.text ? ` · ${vb(o.text)}` : ''}`);
+          // oxespace 29/11 (lane A): the result is the LAST line and fits on one — the full text echoed after it hid the
+          // outcome, the lane reran the command and posted a duplicate. A short excerpt of the first line only.
+          else {
+            const first = String(o.text || '').split(/\r?\n/)[0];
+            const excerpt = first.length > 60 ? `${first.slice(0, 60)}…` : first;
+            if (out.duplicate) console.log(`  ${yellow}=${reset} ${out.key}: o mesmo comentário já foi postado às ${out.previous_at} — não repetido (--force posta de novo)`);
+            else console.log(out.queued ? `  ${cyan}⇢${reset} ${out.key}: comentário na fila do MCP (oxe-cc alm queue)` : `  ${green}✓${reset} ${out.key}: comentado${excerpt ? ` · ${vb(excerpt)}` : ''}`);
+          }
         } else if (sub === 'summary' && !out.planned) {
           console.log(out.ok ? `  ${green}✓${reset} ${out.key}: título "${vb(out.summary)}"${out.commented ? ' · comentado' : ''}` : `  ${red}✗${reset} ${out.key}: o Jira não confirmou o título (agora: "${vb(out.summary || "—")}")`);
           if (!out.ok) process.exitCode = 1;

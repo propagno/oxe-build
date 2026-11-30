@@ -86,3 +86,34 @@ describe('alm comment — Markdown vira ADF', () => {
     assert.deepEqual(doc.content[2], { type: 'codeBlock', attrs: { language: 'js' }, content: [{ type: 'text', text: 'const a = 1;' }] });
   });
 });
+
+// oxespace-00, 29/11 (lane A): the result line was followed by the whole comment text, so the lane missed the OK,
+// reran `alm comment` and posted a duplicate on OXE-572.
+describe('alm comment — resultado na última linha e sem duplicata', () => {
+  it('o mesmo texto no mesmo card não é postado de novo; --force posta; outro texto posta', async () => {
+    const { lane } = mainWithLane();
+    const posts = [];
+    const http = async (method, url, headers, body) => { if (method === 'POST') posts.push(url); return { status: 201, json: {} }; };
+    const base = { action: 'comment', ref: 'OXE-572', apply: true, http, env, sleep: async () => {} };
+    const a = await op.runtimeAlm(lane, null, { ...base, text: 'relatório longo\nlinha 2' });
+    assert.equal(a.commented, true);
+    const b = await op.runtimeAlm(lane, null, { ...base, text: 'relatório longo\nlinha 2' });
+    assert.equal(b.duplicate, true);
+    assert.equal(posts.length, 1);
+    await op.runtimeAlm(lane, null, { ...base, text: 'relatório longo\nlinha 2', force: true });
+    await op.runtimeAlm(lane, null, { ...base, text: 'outro texto' });
+    assert.equal(posts.length, 3);
+  });
+
+  it('pela CLI, com texto de várias linhas, a última linha é o resultado', () => {
+    const { lane } = mainWithLane();
+    const CLI = path.join(__dirname, '..', 'bin', 'oxe-cc.js');
+    const pre = path.join(os.tmpdir(), `oxe-1231-fetch-${process.pid}.cjs`);
+    fs.writeFileSync(pre, "globalThis.fetch = async () => ({ status: 201, headers: { get: () => null }, text: async () => '{}', json: async () => ({}) });\n");
+    dirs.push(pre);
+    const r = spawnSync(process.execPath, ['-r', pre, CLI, 'alm', 'comment', 'OXE-572', '--text', 'primeira linha do relatório\nsegunda\nterceira', '--apply'], { cwd: lane, encoding: 'utf8', env: { ...process.env, ...env, OXE_PLAIN: '1', OXE_ALM_USER_ENV: '0' } });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const last = r.stdout.trim().split(/\r?\n/).at(-1);
+    assert.match(last, /OXE-572: comentado · primeira linha do relatório$/);
+  });
+});

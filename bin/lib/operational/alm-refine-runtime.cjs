@@ -235,7 +235,7 @@ function createAlmRefineRuntime(deps) {
     }
     if (options.action === 'comment') {
       const ref = /^T\d+$/i.test(options.ref || '') ? lib.taskRef(phase ? phase.id : null, options.ref.toUpperCase()) : options.ref;
-      return lib.comment(programDir, cfg, ref, options.text || options.comment, { ...net, markdown: true });
+      return lib.comment(programDir, cfg, ref, options.text || options.comment, { ...net, markdown: true, force: Boolean(options.force) });
     }
     if (options.action === 'pr-merged') {
       const prsLib = require('../oxe-alm-prs.cjs');
