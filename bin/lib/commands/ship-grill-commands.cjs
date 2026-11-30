@@ -144,11 +144,13 @@ function createShipGrillCommandRegistry(deps = {}) {
       const sub = argv[0];
       if (argv.includes('--help') || argv.includes('-h')) {
         console.log(`
-  oxe-cc ship queue <pr> [--after <pr-base>] [--apply]   CI verde no head → pr:ready → rótulo da fila → acorda o trem
+  oxe-cc ship queue <pr> [--after <pr-base>] [--apply]   CI verde no head → pr:ready → marcador verde → rótulo da fila → acorda o trem
   oxe-cc ship requeue <pr> [--apply]                     depois de ejetado: ff da branch local (sem force), CI no head novo, pr:ready e fila
   oxe-cc ship stack [list] · stack <pr> --after <pr-base> · stack <pr> --drop
                                                          PRs empilhados (no repositório: todas as worktrees); a fila espera o merge da base
-  Sem --apply: só o plano. Config: ship.merge_train (queue_label, ready_label, ready_cmd, wake_cmd, workflow, merge_pattern).
+  O pr:ready (ready_cmd ou scripts/pr-ready.mjs, sem argumentos) roda na worktree da branch do PR, no head do PR, com OXE_CC;
+  o rótulo da fila só entra com o marcador .claude/pr-ready/<sha>.json verde no checkout principal (quando existe ou ready_marker).
+  Sem --apply: só o plano. Config: ship.merge_train (queue_label, ready_label, ready_cmd, ready_marker, wake_cmd, workflow, merge_pattern).
 `);
         return;
       }
