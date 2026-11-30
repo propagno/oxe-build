@@ -98,6 +98,8 @@ describe('1.23.2 — alm doctor lê o último jira-sync pelo gh', () => {
       const out = await op.runtimeAlmAdmin(project(), null, { action: 'doctor', http: jira(), env: ENV, ghSpawn: gh.spawn });
       const c = byName(out, 'jira-sync');
       assert.equal(c.info, true, c.detail);
+      // oxespace-00 30/11: "não conferido" is a warning (!), never an OK
+      assert.equal(c.ok, false, c.detail);
       assert.equal(out.ok, true, c.detail);
     }
     const none = fakeGh(() => { throw new Error('gh must not run'); });

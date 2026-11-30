@@ -224,7 +224,7 @@ async function doctor(rest, cfg, options = {}) {
   try { me = await rest.request('GET', `${rest.site}/rest/api/3/myself`); check('credenciais', true, `autenticado (${me && me.accountType ? me.accountType : 'conta'})`); } catch (err) { check('credenciais', false, err.message); syncCheck(); return out; }
   // oxespace 30/11: a token renewed here does not renew the repo secret a workflow uses
   const tokenName = cfg.p.token_env || 'JIRA_API_TOKEN';
-  const refs = root ? workflowsUsingSecret(root, tokenName) : [];
+  const refs = root ? workflowsUsingSecret(root, tokenName, options) : [];
   if (refs.length) {
     if (options.updateSecret) { const u = updateRepoSecret(root, tokenName, options); check(u.name, u.ok, u.detail); }
     else out.checks.push({ name: 'secret do repositório', ok: true, info: true, detail: `${refs.join(', ')} usa o secret ${tokenName}: ao renovar o token local, atualize também o do repositório (gh secret set ${tokenName}, ou oxe-cc alm doctor --update-secret)` });
@@ -503,13 +503,78 @@ async function setup(projectRoot, options = {}) {
 
 // ── the repository's Jira sync workflow (oxespace 30/11) ─────────────────────────────────────────────────────────
 
-/** The workflow files under .github/workflows that reference the secret (`secrets.<name>`). */
-function workflowsUsingSecret(root, name) {
+// oxespace-00 30/11 (live check on f518ffd): the main checkout sat on an old branch without jira-sync.yml, which
+// exists on origin/main; doctor read the working tree and printed "not checked" as OK. The workflows are read from
+// the default branch first (origin/HEAD, else origin/main, else origin/master), then the working tree, then gh api.
+
+const gitRun = (root, options, args) => {
+  const spawn = options.gitSpawn || require('child_process').spawnSync;
+  try {
+    const r = spawn('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    return r && !r.error && r.status === 0 ? String(r.stdout || '') : null;
+  } catch { return null; }
+};
+
+/** Is root the top of its own git work tree? (a project inside another repo, e.g. a temp dir under a home repo, is not) */
+function ownRepo(root, options = {}) {
+  const top = (gitRun(root, options, ['rev-parse', '--show-toplevel']) || '').trim();
+  if (!top) return false;
+  const norm = (p) => { let r = path.resolve(p); try { r = fs.realpathSync.native(r); } catch { /* as is */ } return process.platform === 'win32' ? r.toLowerCase() : r; };
+  return norm(top) === norm(root);
+}
+
+/** The remote default branch ref ("origin/main"), or null when the repo has no origin ref. */
+function defaultBranchRef(root, options = {}) {
+  if (!ownRepo(root, options)) return null;
+  const head = (gitRun(root, options, ['rev-parse', '--abbrev-ref', 'origin/HEAD']) || '').trim();
+  if (head && head !== 'origin/HEAD') return head;
+  for (const ref of ['origin/main', 'origin/master']) if (gitRun(root, options, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) != null) return ref;
+  return null;
+}
+
+/**
+ * A workflow file, from the default branch, the working tree, or gh api (only when the repo has an origin remote).
+ * @returns {{ text: string|null, where: string|null, ref: string|null, tried: string[] }}
+ */
+function resolveWorkflowFile(root, file, options = {}) {
+  const rel = `.github/workflows/${file}`;
+  const tried = [];
+  const ref = defaultBranchRef(root, options);
+  if (ref) {
+    const text = gitRun(root, options, ['show', `${ref}:${rel}`]);
+    if (text != null) return { text, where: ref, ref, tried };
+    tried.push(ref);
+  }
+  try { return { text: fs.readFileSync(path.join(root, rel), 'utf8'), where: 'working tree', ref, tried }; } catch { tried.push('working tree'); }
+  if (ownRepo(root, options) && gitRun(root, options, ['remote', 'get-url', 'origin']) != null) {
+    const spawn = options.ghSpawn || require('child_process').spawnSync;
+    try {
+      const r = spawn('gh', ['api', `repos/{owner}/{repo}/contents/${rel}`], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+      const j = r && !r.error && r.status === 0 ? JSON.parse(String(r.stdout || '{}')) : null;
+      if (j && j.content) return { text: Buffer.from(String(j.content), j.encoding || 'base64').toString('utf8'), where: 'gh api', ref, tried };
+    } catch { /* not found through gh either */ }
+    tried.push('gh api');
+  }
+  return { text: null, where: null, ref, tried };
+}
+
+/** The workflow files (default branch and working tree) that reference the secret (`secrets.<name>`). */
+function workflowsUsingSecret(root, name, options = {}) {
+  const re = new RegExp(`secrets\\.${name}\\b`);
+  const hits = new Set();
+  const ref = defaultBranchRef(root, options);
+  if (ref) {
+    const listed = gitRun(root, options, ['ls-tree', '--name-only', `${ref}:.github/workflows`]) || '';
+    for (const f of listed.split(/\r?\n/).map((s) => s.trim()).filter((s) => /\.ya?ml$/i.test(s))) {
+      const text = gitRun(root, options, ['show', `${ref}:.github/workflows/${f}`]);
+      if (text != null && re.test(text)) hits.add(`.github/workflows/${f}`);
+    }
+  }
   const dir = path.join(root, '.github', 'workflows');
   let files = [];
-  try { files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)); } catch { return []; }
-  const re = new RegExp(`secrets\\.${name}\\b`);
-  return files.filter((f) => { try { return re.test(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return false; } }).map((f) => `.github/workflows/${f}`);
+  try { files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)); } catch { files = []; }
+  for (const f of files) { try { if (re.test(fs.readFileSync(path.join(dir, f), 'utf8'))) hits.add(`.github/workflows/${f}`); } catch { /* unreadable */ } }
+  return [...hits].sort();
 }
 
 // a Jira REST answer refused in a workflow log: "Jira GET /rest/api/3/issue/OXE-5: 404", "HTTP 401 … /rest/api/3/…";
@@ -535,8 +600,10 @@ function jiraRefusals(log) {
 function syncWorkflowCheck(root, cfg, options = {}) {
   const name = 'jira-sync';
   const wf = String(cfg.sync_workflow || 'jira-sync.yml');
-  const note = (detail) => ({ name, ok: true, info: true, detail });
-  if (!fs.existsSync(path.join(root, '.github', 'workflows', wf))) return note(`sem .github/workflows/${wf} neste repositório: não conferido (alm.sync_workflow muda o nome)`);
+  // oxespace-00 30/11: "not checked" is a warning (info, never fails the doctor), never an OK
+  const note = (detail) => ({ name, ok: false, info: true, not_checked: true, detail });
+  const found = resolveWorkflowFile(root, wf, options);
+  if (found.text == null) return note(`sem .github/workflows/${wf} em ${found.tried.join(', ') || 'working tree'}: não conferido (alm.sync_workflow muda o nome)`);
   const spawn = options.ghSpawn || require('child_process').spawnSync;
   const gh = (args) => spawn('gh', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
   const first = (r) => String((r && (r.stderr || (r.error && r.error.message))) || 'sem resposta').trim().split('\n')[0];
@@ -553,7 +620,7 @@ function syncWorkflowCheck(root, cfg, options = {}) {
   const r = jiraRefusals(view.stdout);
   const secret = cfg.p.token_env || 'JIRA_API_TOKEN';
   if (r.count) return { name, ok: false, run_id: run.databaseId, refusals: r.count, detail: `o último jira-sync (${when}) teve ${r.count} respostas ${r.codes.join('/')} do Jira — o secret do repositório (${secret}) provavelmente está vencido ou revogado; atualize com gh secret set ${secret}` };
-  return { name, ok: true, run_id: run.databaseId, detail: `último ${wf} (${when}, ${run.conclusion || run.status || '?'}): nenhuma resposta 401/403/404 do Jira no log` };
+  return { name, ok: true, run_id: run.databaseId, detail: `último ${wf} (${when}, ${run.conclusion || run.status || '?'}): nenhuma resposta 401/403/404 do Jira no log (workflow lido de ${found.where})` };
 }
 
 /**
@@ -574,4 +641,4 @@ function updateRepoSecret(root, name, options = {}) {
   return { ...check, ok: true, detail: `gh secret set ${name}: atualizado com o token local (valor enviado por stdin)` };
 }
 
-module.exports = { logUsage, usageReport, intake, versionEnsure, doctor, setPriority, bugIssueType, KINDS, syncWorkflowCheck, jiraRefusals, workflowsUsingSecret, updateRepoSecret, projectStatuses, projectBoards, boardConfiguration, boardColumns, proposeStates, setupPropose, setupBlock, statesDiff, setup };
+module.exports = { logUsage, usageReport, intake, versionEnsure, doctor, setPriority, bugIssueType, KINDS, syncWorkflowCheck, jiraRefusals, workflowsUsingSecret, updateRepoSecret, defaultBranchRef, resolveWorkflowFile, projectStatuses, projectBoards, boardConfiguration, boardColumns, proposeStates, setupPropose, setupBlock, statesDiff, setup };
