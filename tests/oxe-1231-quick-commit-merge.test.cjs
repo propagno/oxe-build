@@ -189,3 +189,27 @@ describe('quick — onde o quick foi registrado', () => {
     assert.equal(fromLane.location.main_checkout, false);
   });
 });
+
+// oxespace-9a, 30/11 (OXB-4): a mistyped cd opened a quick from a plain folder inside the home directory's
+// repository; it commented and moved the card and overwrote another quick's current.json there.
+describe('quick — só abre na raiz de uma worktree numa branch', () => {
+  it('uma subpasta do repositório é recusada antes de gravar; --allow-subdir aceita', () => {
+    const dir = repo();
+    const sub = path.join(dir, 'pasta');
+    fs.mkdirSync(path.join(sub, '.oxe'), { recursive: true });
+    assert.throws(() => quick.start(sub, { key: 'OXE-581', objective: 'aberto na pasta errada de propósito' }), /não é a raiz de uma worktree[\s\S]*Nada foi gravado/);
+    assert.equal(fs.existsSync(path.join(sub, '.oxe', 'quick')), false);
+    const ok = quick.start(sub, { key: 'OXE-581', objective: 'projeto numa subpasta, pedido', allowSubdir: true });
+    assert.equal(ok.location.path, path.join(path.resolve(sub), '.oxe', 'quick'));
+  });
+  it('HEAD destacado é recusado; um git init sem commits é aceito', () => {
+    const dir = repo();
+    git(dir, 'checkout', '-q', '--detach');
+    assert.throws(() => quick.start(dir, { key: 'OXE-582', objective: 'num HEAD destacado de propósito' }), /HEAD destacado/);
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'oxe-1232-fresh-'));
+    dirs.push(fresh);
+    git(fresh, 'init', '-q');
+    fs.mkdirSync(path.join(fresh, '.oxe'), { recursive: true });
+    assert.equal(quick.start(fresh, { key: 'OXE-583', objective: 'repositório novo sem commits' }).key, 'OXE-583');
+  });
+});

@@ -502,6 +502,9 @@ describe('OXB-G12: the grooming comment keeps facts apart from questions', () =>
 describe('G21: a reader session records the card writes as pending requests; the writer drains them once', () => {
   it('quick start as a reader writes nothing and records the comment and the move; alm pending apply applies them', async () => {
     const dir = project();
+    // 1.23.2 (OXB-4): a quick opens only at the top of a git worktree; without its own repo this temp dir sat inside
+    // the home directory's repository and its records landed in that repository's shared quick mirror
+    require('node:child_process').spawnSync('git', ['init', '-q'], { cwd: dir, windowsHide: true });
     const j = fakeJira();
     const reader = { ...ENV, OXE_ALM_WRITER: 'outra-sessao' };
     j.arm();

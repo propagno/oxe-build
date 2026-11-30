@@ -453,7 +453,7 @@ function createOpsCommandRegistry(deps = {}) {
       async handler(argv) {
         const SUBS = ['status', 'trailers', 'list', 'done', 'start', 'open', 'switch', 'commit', 'cancel', 'promote'];
         if (argv.includes('--help') || argv.includes('-h')) {
-          console.log(`\n  oxe-cc quick <KEY> "<objetivo>" [--by <papel>] [--replace] [--alm-dir <pasta>] [--no-alm] [--apply|--dry-run] [--plain|--json]
+          console.log(`\n  oxe-cc quick <KEY> "<objetivo>" [--by <papel>] [--replace] [--allow-subdir] [--alm-dir <pasta>] [--no-alm] [--apply|--dry-run] [--plain|--json]
   oxe-cc quick open <KEY> "<objetivo>" [...]                                                                              mais um card no stack da branch (vários cards num PR); vira o ativo
   oxe-cc quick switch <KEY|Q-id>                                                                                          troca o quick ativo do stack
   oxe-cc quick status | trailers | list [--stack] [--plain|--json]                                                        o quick aberto, as linhas de trailer, os quicks do projeto (--stack: o stack da branch, * = ativo)
@@ -482,6 +482,8 @@ function createOpsCommandRegistry(deps = {}) {
           else if (a === '--apply') o.apply = true;
           else if (a === '--dry-run') o.dryRun = true;
           else if (a === '--replace') o.replace = true;
+          // OXB-4: a quick from a subfolder of a repository is refused unless asked for
+          else if (a === '--allow-subdir') o.allowSubdir = true;
           else if (a === '--no-commit') o.noCommit = true;
           else if (a === '--no-alm') o.noAlm = true;
           else if (a === '--local') o.local = true;

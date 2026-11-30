@@ -2958,7 +2958,7 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
   if (action === 'start' && cfg && cfg.provider !== 'none' && !resolvedKey) throw new Error('com ALM configurado, o quick nomeia o card: oxe-cc quick <KEY> "<objetivo>"');
   const paths = resolveRuntimeArtifactPaths(projectRoot, activeSession);
   const rec = action === 'start'
-    ? q.start(projectRoot, { key: resolvedKey, objective: resolvedObjective, by: options.by, replace: options.replace, stack: Boolean(options.stack), dryRun: options.dryRun, quickFile: paths.quick || path.join(projectRoot, '.oxe', 'QUICK.md') })
+    ? q.start(projectRoot, { key: resolvedKey, objective: resolvedObjective, by: options.by, replace: options.replace, stack: Boolean(options.stack), allowSubdir: Boolean(options.allowSubdir), dryRun: options.dryRun, quickFile: paths.quick || path.join(projectRoot, '.oxe', 'QUICK.md') })
     : action === 'cancel'
       ? q.cancel(projectRoot, { reason: options.reason, evidence: options.evidence, by: options.by, id: options.id, ref: options.target, dryRun: options.dryRun })
       : q.done(projectRoot, { verify: options.verify, ci: options.ci, ghSpawn: options.ghSpawn, noCommit: options.noCommit, by: options.by, id: options.id, ref: options.target, dryRun: options.dryRun });

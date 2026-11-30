@@ -85,7 +85,8 @@ describe('OXE harness evolution (Items #1, #4, #5, #7, #8)', () => {
     const st = changeLib.getChangeFolderStatus(dir, 'auth-refresh');
     assert.equal(st.artifacts.proposal, true);
 
-    // Promote from an open quick via CLI
+    // Promote from an open quick via CLI (1.23.2, OXB-4: a quick opens only at the top of a git worktree)
+    spawnSync('git', ['init', '-q'], { cwd: dir, windowsHide: true });
     const q = spawnSync(process.execPath, [CLI, 'quick', 'OXE-502', 'Medium refactor growing past quick', '--plain', '--dir', dir], { encoding: 'utf8', windowsHide: true });
     assert.equal(q.status, 0, q.stderr + q.stdout);
     const prom = spawnSync(process.execPath, [CLI, 'change', 'promote', '--slug', 'oxe-502-refactor', '--json', '--dir', dir], { encoding: 'utf8', windowsHide: true });

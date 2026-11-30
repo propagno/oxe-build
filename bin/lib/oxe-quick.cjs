@@ -248,7 +248,8 @@ function locationOf(root, branch) {
   const worktrees = git(['worktree', 'list', '--porcelain']).split(/\r?\n/).filter((l) => l.startsWith('worktree ')).length;
   const norm = (p) => path.resolve(p || '.').toLowerCase();
   const main = Boolean(gitDir && common && norm(gitDir) === norm(common));
-  return { path: top || path.resolve(root), branch: branch || null, main_checkout: main, other_worktrees: Math.max(0, worktrees - 1) };
+  // OXB-4: `path` is where the record was written (this folder's .oxe/quick), not the repository's top level
+  return { path: dirOf(path.resolve(root)), repo: top || null, branch: branch || null, main_checkout: main, other_worktrees: Math.max(0, worktrees - 1) };
 }
 
 /**
@@ -315,6 +316,20 @@ function startQuick(root, input = {}) {
   }
   if (objective.length < 8) throw new Error('informe o objetivo do quick em uma frase: oxe-cc quick <KEY> "<objetivo>"');
   const branch = currentBranchOf(root, input.spawn || spawnSync);
+  // oxespace-9a 30/11 (OXB-4): a mistyped cd ran `quick OXE-581 … --apply` from C:\Users\dudu-\Estudos, a plain folder
+  // inside the home directory's repository (no commits, so no branch). The quick opened, commented and moved the card,
+  // and its record overwrote another quick's current.json there. A quick needs a branch to commit on: refused before
+  // anything is written (record or ALM). A fresh `git init` (unborn branch) is fine: its first commit is the quick's.
+  {
+    const sp = input.spawn || spawnSync;
+    const git = (args) => { const r = sp('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }); return r && r.status === 0 ? String(r.stdout || '').trim() : ''; };
+    const top = git(['rev-parse', '--show-toplevel']);
+    const nothing = 'Nada foi gravado no ALM nem em .oxe/';
+    if (!top) throw new Error(`${path.resolve(root)} não é um repositório git — rode na worktree da frente (cd <worktree>) ou passe --dir <worktree>. ${nothing}`);
+    const same = (a, b) => path.resolve(a).replace(/[\\/]+$/, '').toLowerCase() === path.resolve(b).replace(/[\\/]+$/, '').toLowerCase();
+    if (!same(top, root) && !input.allowSubdir) throw new Error(`${path.resolve(root)} não é a raiz de uma worktree: está dentro do repositório ${top}. Rode na worktree da frente (cd <worktree>) ou passe --dir <worktree>; para um projeto OXE numa subpasta do repositório, use --allow-subdir. ${nothing}`);
+    if (!branch && !git(['symbolic-ref', '--quiet', '--short', 'HEAD'])) throw new Error(`${path.resolve(root)} está com o HEAD destacado — um quick commita numa branch: git switch -c <branch> (ou a branch da frente) e repita. ${nothing}`);
+  }
   // 1.23.1 (quick stack): another card on the SAME branch joins the branch's stack (`quick open`, or `quick <KEY>` when
   // both quicks name a card); another branch, or a quick with no card, keeps the old refusal
   const sameBranch = Boolean(open && open.branch && branch && open.branch === branch);
