@@ -2971,7 +2971,10 @@ async function runtimeQuick(projectRoot, activeSession, options = {}) {
   // a card named but no ALM here: say it, never a silent OK (OxeSpace 14/11, OXE-144 in a worktree with no alm block)
   if (!cfg && rec.key && !rec.resumed && !(action === 'done' && rec.closed === false)) return { ...rec, alm: { skipped: true, why: `ALM não configurado aqui: nada foi gravado no card ${rec.key} (rode na pasta que tem o bloco "alm" do .oxe/config.json, ou use --alm-dir <pasta>)` } };
   // the card: only when there is one, an ALM, and the quick is not a resume or a failed verification
-  if (!cfg || !rec.key || rec.resumed || (action === 'done' && !rec.closed)) return { ...rec, alm: null };
+  // oxespace 30/11 (OXE-585): a quick opened without --apply under alm.require_apply left the card behind; repeating
+  // `quick <KEY> --apply` resumes the quick AND applies the card side (the move is idempotent, the comment deduped)
+  const resumedApply = Boolean(rec.resumed && action === 'start' && options.apply && !options.dryRun);
+  if (!cfg || !rec.key || (rec.resumed && !resumedApply) || (action === 'done' && !rec.closed)) return { ...rec, alm: null };
   const env = options.env || process.env;
   const dry = lib.isDry(cfg, options);
   // G21: a reader session records the writes as pending requests the writer drains (`alm pending apply`)
