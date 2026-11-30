@@ -138,3 +138,23 @@ describe('1.23.2 — o lint do intake', () => {
     if (fs.existsSync(oxe)) assert.deepEqual(fs.readdirSync(oxe), ['alm']);
   });
 });
+
+// oxespace-00, 30/11 (OXE-580): a Task seemed to want "1. **CA-1** - …" while a Story took "- CA-1: …". The criteria
+// shapes are the same for every type; only the required sections differ (alm intake --template <type> shows them).
+describe('intake lint — o mesmo formato de critério em todos os tipos', () => {
+  const refine = require(path.join(LIB, 'oxe-alm-refine.cjs'));
+  const shapes = [
+    '- CA-1: Dado um README, quando abro, então vejo 3 seções · Teste: tests/readme.test.cjs › seções',
+    '1. **CA-1** - Dado um README, quando abro, então vejo 3 seções · Teste: tests/readme.test.cjs › seções',
+    '- **CA-1**: Dado um README, quando abro, então vejo 3 seções . Teste: tests/readme.test.cjs › seções',
+  ];
+  for (const kind of ['story', 'task']) {
+    it(`${kind}: os três formatos passam no lint do template preenchido`, () => {
+      for (const ca of shapes) {
+        const md = refine.intakeTemplate(kind).replace(/^\s*1\. \*\*CA-1\*\*.*$/m, ca).replace(/<[^>\n]+>/g, 'x');
+        const errs = refine.lintSpec(md, kind).errors.filter((e) => /critério|Teste/i.test(e));
+        assert.deepEqual(errs, [], `${kind} · ${ca}`);
+      }
+    });
+  }
+});
