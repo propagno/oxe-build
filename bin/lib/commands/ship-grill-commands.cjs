@@ -139,6 +139,39 @@ function createShipGrillCommandRegistry(deps = {}) {
       return;
     }
 
+    // oxespace 30/11: `ship watch` — one line per train event (merge, eject with its reason, CI, labels), and with
+    // --auto-ready the re-mark of pr:ready on a moved head once its CI is green
+    if (command === 'ship' && argv[0] === 'watch') {
+      if (argv.includes('--help') || argv.includes('-h')) {
+        console.log(`
+  oxe-cc ship watch [--prs 1306,1310] [--interval 60] [--once] [--auto-ready] [--json]
+      Vigia o trem: sem --prs, todo PR aberto com o rótulo da fila. Uma linha por evento: mergeado, ejetado (motivo do
+      comentário "merge-train: left the queue:" e o job que falhou, de gh run view --log-failed), head novo, CI verde ou
+      vermelho no head, rótulo posto ou tirado. Sai quando nenhum PR vigiado está aberto; --once faz uma rodada só.
+      --auto-ready: PR na fila (ou ejetado) com head novo e CI todo verde nesse head → pr:ready de novo pelo caminho do
+      ship queue (com o marcador); o ejetado volta pela ship requeue. Sem a flag nada é rotulado nem remarcado.
+`);
+        return;
+      }
+      const o = { dir: process.cwd(), json: false, intervalSec: 60 };
+      for (let i = 1; i < argv.length; i += 1) {
+        const a = argv[i];
+        if (a === '--json') o.json = true;
+        else if (a === '--once') o.once = true;
+        else if (a === '--auto-ready') o.autoReady = true;
+        else if (a === '--prs' && argv[i + 1]) o.prs = String(argv[++i]).split(/[,\s]+/).map((x) => Number(x.replace(/^#/, ''))).filter((x) => Number.isInteger(x) && x > 0);
+        else if (a === '--interval' && argv[i + 1]) o.intervalSec = Math.max(5, Number(argv[++i]) || 60);
+        else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
+        else { console.error(`${red}Opção desconhecida:${reset} ${a} (oxe-cc ship watch --help)`); process.exitCode = 1; return; }
+      }
+      try {
+        const w = require('../oxe-ship-watch.cjs');
+        const out = w.watch(o.dir, { ...o, log: (line, e) => { if (o.json) console.log(JSON.stringify(e)); else console.log(`  ${line}`); } });
+        if (out.events.some((e) => e.type === 'ready_due' && !e.ok)) process.exitCode = 1;
+      } catch (err) { console.error(`  ${red}✗${reset} ${err && err.message ? err.message : err}`); process.exitCode = 1; }
+      return;
+    }
+
     // 1.23.1 (OxeSpace 29/11): the merge train from the PR side — queue, requeue after an eject, stacked PRs
     if (command === 'ship' && ['queue', 'requeue', 'stack'].includes(argv[0])) {
       const sub = argv[0];
@@ -151,6 +184,8 @@ function createShipGrillCommandRegistry(deps = {}) {
   O pr:ready (ready_cmd ou scripts/pr-ready.mjs, sem argumentos) roda na worktree da branch do PR, no head do PR, com OXE_CC;
   o rótulo da fila só entra com o marcador .claude/pr-ready/<sha>.json verde no checkout principal (quando existe ou ready_marker).
   Sem --apply: só o plano. Config: ship.merge_train (queue_label, ready_label, ready_cmd, ready_marker, wake_cmd, workflow, merge_pattern).
+  Push num PR na fila: o hook pre-push recusa; OXE_ALLOW_QUEUED_PUSH=1 OXE_QUEUED_PUSH_REASON="…" deixa passar e registra o motivo
+  (<git common dir>/oxe/queued-pushes.ndjson); depois, ship requeue <pr> --apply espera o CI desse head e refaz o pr:ready.
 `);
         return;
       }
@@ -215,6 +250,12 @@ function createShipGrillCommandRegistry(deps = {}) {
   oxe-cc ship requeue <pr> [--apply]                     PR ejetado: ff da branch local (sem force), CI no head novo, pr:ready e fila de novo
   oxe-cc ship stack [list] · stack <pr> --after <pr-base> · stack <pr> --drop
                                                          PRs empilhados: a fila espera o merge da base
+  oxe-cc ship watch [--prs 1306,1310] [--interval 60] [--once] [--auto-ready]
+                                                         vigia o trem: uma linha por evento (merge, ejeção e motivo, CI, rótulos);
+                                                         --auto-ready refaz o pr:ready num head novo com CI verde
+
+  Push num PR na fila do trem: o pre-push recusa. OXE_ALLOW_QUEUED_PUSH=1 OXE_QUEUED_PUSH_REASON="…" deixa passar
+  (o motivo fica em <git common dir>/oxe/queued-pushes.ndjson); depois: oxe-cc ship requeue <pr> --apply.
 
   O veredito: verde · rodando · falha conhecida (rerun: gh run rerun <id> --failed) · VERMELHO (falha nova) · sem leitura.
   Workflow: /oxe-ship. Config: ship.train_labels (padrão na-fila, no-batch, fix-main) · ship.merge_train.
