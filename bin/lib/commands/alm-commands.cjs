@@ -46,9 +46,9 @@ function createAlmCommandRegistry(deps = {}) {
     if (command === 'alm' && (argv.includes('--help') || argv.includes('-h'))) {
       const H = {
         status: ['oxe-cc alm status', 'provedor, transporte, itens ligados, pendências e fila do MCP', 'oxe-cc alm status'],
-        doctor: ['oxe-cc alm doctor', 'só leitura: credenciais, projeto, cada etapa de alm.states existe no Jira e as colunas do quadro estão na ordem', 'oxe-cc alm doctor'],
+        doctor: ['oxe-cc alm doctor [--update-secret]', 'só leitura: credenciais, projeto, tipos de item, cada etapa de alm.states existe no Jira, as colunas do quadro estão na ordem e o último run do workflow alm.sync_workflow (padrão jira-sync.yml, lido pelo gh) não teve 401/403/404 do Jira. --update-secret grava o token local no secret do repositório (gh secret set, valor por stdin)', 'oxe-cc alm doctor'],
         priority: ['oxe-cc alm priority <CHAVE> <nome> [--dry-run]', 'troca a prioridade de um card (validada contra as prioridades do Jira, conferida por GET; só o escritor)', 'oxe-cc alm priority OXE-292 High'],
-        intake: ['oxe-cc alm intake --type story|task|bug|epic --summary "…" [--epic OXE-n] [--version 1.5.2] [--labels a,b] [--from <arquivo.md|url>] [--ref <id>] [--priority <nome>] [--no-program-labels] [--force-lint] [--dry-run]', 'item novo fora do PRD/PLAN (estudo, pedido, bug de HML): nasce na primeira coluna com o esqueleto do tipo, vai para o registro e é conferido por GET (só o escritor). Por padrão leva os rótulos do programa ativo (alm.labels e ref-<alm.program>-<ref>); --no-program-labels deixa só ref-<ref> e os de --labels, para um card que não é do programa', 'oxe-cc alm intake --type bug --summary "A lateral pisca no Windows" --epic OXE-5 --version 1.5.2 --dry-run'],
+        intake: ['oxe-cc alm intake --type story|task|bug|epic --summary "…" [--epic OXE-n] [--version 1.5.2] [--labels a,b] [--from <arquivo.md|url>] [--ref <id>] [--priority <nome>] [--no-program-labels] [--ensure-version] [--fix-lint] [--force-lint] [--dry-run] · oxe-cc alm intake --template story|bug|task|epic', 'item novo fora do PRD/PLAN (estudo, pedido, bug de HML): nasce na primeira coluna com o esqueleto do tipo, vai para o registro e é conferido por GET (só o escritor). A versão de --version precisa existir no projeto (--ensure-version a cria antes); --template imprime o markdown que o lint aceita e não grava nada; --fix-lint normaliza no arquivo o separador antes de "Teste:". Por padrão leva os rótulos do programa ativo (alm.labels e ref-<alm.program>-<ref>); --no-program-labels deixa só ref-<ref> e os de --labels, para um card que não é do programa', 'oxe-cc alm intake --type bug --summary "A lateral pisca no Windows" --epic OXE-5 --version 1.5.2 --dry-run'],
         push: ['oxe-cc alm push [--stories-only|--tasks-only] [--dry-run] [--rebuild-ledger] [--first-push]', 'histórias do PRD e tarefas do PLAN viram itens, sem duplicar; com stories_source "alm" só liga a cards existentes', 'oxe-cc alm push --tasks-only --dry-run'],
         sync: ['oxe-cc alm sync [--dry-run]', 'move os itens pelas etapas do ciclo (eventos do OXE), nunca para trás', 'oxe-cc alm sync --dry-run'],
         move: ['oxe-cc alm move <US-n|Tn|chave> <etapa> [--comment "…"] [--apply]', 'move um item à mão (etapas: intake grooming refinement ready in_progress review verified queued integrated staging accepted released)', 'oxe-cc alm move OXE-20 review --comment "PR #801"'],
@@ -106,6 +106,11 @@ function createAlmCommandRegistry(deps = {}) {
         else if (a === '--no-program-labels' && action === 'intake') o.noProgramLabels = true;
         // 1.23.1: the apply re-runs the refine lint of --from and refuses on failure; this creates the card anyway
         else if (a === '--force-lint' && action === 'intake') o.forceLint = true;
+        // oxespace 30/11: create a missing --version first; normalize the "Teste:" separator of --from; print the skeleton
+        else if (a === '--ensure-version' && action === 'intake') o.ensureVersion = true;
+        else if (a === '--fix-lint' && action === 'intake') o.fixLint = true;
+        else if (a === '--template' && action === 'intake' && argv[i + 1]) o.template = String(argv[++i]);
+        else if (a === '--update-secret' && action === 'doctor') o.updateSecret = true;
         else if (a === '--dir' && argv[i + 1]) o.dir = path.resolve(argv[++i]);
         else if (['--type', '--summary', '--epic', '--version', '--labels', '--from', '--ref', '--release-date', '--priority'].includes(a) && argv[i + 1]) o[a === '--release-date' ? 'releaseDate' : a.slice(2)] = String(argv[++i]);
         else if (!a.startsWith('-') && action === 'version' && !o.name && !fs.existsSync(a)) o.name = a;
@@ -114,6 +119,15 @@ function createAlmCommandRegistry(deps = {}) {
         else if (!a.startsWith('-') && action === 'priority' && !o.name) o.name = a;
         else if (!a.startsWith('-') && fs.existsSync(a)) o.dir = path.resolve(a);
         else { console.error(`${red}Opção desconhecida:${reset} ${a}`); process.exitCode = 1; return; }
+      }
+      if (o.template) {
+        try {
+          const md = require('../oxe-alm-refine.cjs').intakeTemplate(o.template);
+          if (o.json) console.log(JSON.stringify({ oxeAlmAdminSchema: 1, action, template: o.template, markdown: md }, null, 2));
+          else process.stdout.write(`${md}
+`);
+        } catch (err) { console.error(`  ${red}✗${reset} ${err.message}`); process.exitCode = 1; }
+        return;
       }
       try {
         const out = await oxeOperational.runtimeAlmAdmin(o.dir, null, { action, ...o });
@@ -131,6 +145,8 @@ function createAlmCommandRegistry(deps = {}) {
         else if (out.planned) {
           console.log(`  ${yellow}[ensaio]${reset} criaria ${out.planned.type} "${vb(out.planned.summary)}"${out.planned.epic ? ` · épico ${out.planned.epic}` : ''}${out.planned.version ? ` · versão ${out.planned.version}` : ''}${out.planned.priority ? ` · prioridade ${out.planned.priority}` : ''} · rótulos ${out.planned.labels.join(', ')} · ${out.planned.description_lines} linha(s) de descrição (ref ${out.ref})${out.offline ? ' · conferido offline (sem credencial)' : ''}`);
           if (out.planned.type_note) console.log(`  ${yellow}!${reset} ${out.planned.type_note}`);
+          if (out.planned.version_note) { console.log(`  ${o.ensureVersion ? yellow : red}${o.ensureVersion ? '!' : '✗'}${reset} ${out.planned.version_note}`); if (!o.ensureVersion) process.exitCode = 1; }
+          if (out.lint_fixed) console.log(`  ${green}✓${reset} --fix-lint: separador de "Teste:" normalizado em ${out.lint_fixed} critério(s) de ${o.from}`);
           if (out.lint) {
             console.log(`  ${out.lint.ok ? `${green}✓${reset}` : `${red}✗${reset}`} lint do arquivo (refine): ${out.lint.criteria} critério(s)${out.lint.needs_info ? ' · com "A confirmar" (needs-info)' : ''}`);
             for (const e of out.lint.errors) console.log(`      ${red}✗${reset} ${e}`);
@@ -140,6 +156,8 @@ function createAlmCommandRegistry(deps = {}) {
           // OXB-C28-8: the last line says the rehearsal wrote nothing and how to write
           console.log(`  ensaio: nada gravado — rode de novo com --apply para criar o card${out.lint && !out.lint.ok ? ' (depois de corrigir o lint acima)' : ''}`);
         } else {
+          if (out.lint_fixed) console.log(`  ${green}✓${reset} --fix-lint: separador de "Teste:" normalizado em ${out.lint_fixed} critério(s) de ${o.from}`);
+          if (out.version_created) console.log(`  ${green}✓${reset} versão ${out.version_created} criada no projeto (--ensure-version)`);
           console.log(out.reused ? `  ${dim}= ${out.ref} já existe: ${out.key}${reset}` : `  ${green}✓${reset} ${out.ref} → ${out.key} (${out.status || 'criado'})${o.summary ? ` "${vb(o.summary)}"` : ''}${out.confirmed ? '' : ` ${yellow}(releitura não confirmou)${reset}`}${out.type_note ? `\n  ${yellow}!${reset} ${out.type_note}` : ''}`);
           // oxespace 29/11 (item 12): the last stdout line is the key alone, so a script can `tail -1`
           if (out.key) console.log(out.key);

@@ -568,7 +568,7 @@ function createAlmRefineRuntime(deps) {
     const offlineIntake = options.action === 'intake' && lib.isDry(cfg, options) && problems.length > 0;
     if (problems.length && !offlineIntake) throw new Error(`ALM: ${problems.join('; ')}`);
     if (offlineIntake) options = { ...options, offline: true };
-    if (options.action === 'doctor') return admin.doctor(lib.jiraRest(cfg, { ...options, readOnly: true }), cfg);
+    if (options.action === 'doctor') return admin.doctor(lib.jiraRest(cfg, { ...options, readOnly: true }), cfg, { ...options, projectRoot, env });
     options = { ...options, dryRun: lib.isDry(cfg, options) };
     const rest = lib.jiraRest(cfg, options);
     if (!options.dryRun && !lib.isWriter(cfg, env)) throw lib.writerError(cfg);
@@ -583,14 +583,21 @@ function createAlmRefineRuntime(deps) {
     }
     if (options.action === 'intake') {
       let fromText = null;
+      let lintFixed = null;
       if (options.from && !/^https?:\/\//i.test(options.from)) {
         const f = path.resolve(projectRoot, options.from);
         if (!fs.existsSync(f)) throw new Error(`--from ${options.from}: arquivo não encontrado`);
         fromText = fs.readFileSync(f, 'utf8');
+        // oxespace 30/11: --fix-lint rewrites the file's criterion separators ("… . Teste:" → "… · Teste:")
+        if (options.fixLint) {
+          const fx = require('../oxe-alm-refine.cjs').normalizeCriteriaSeparators(fromText);
+          if (fx.changed) { fs.writeFileSync(f, fx.md, 'utf8'); fromText = fx.md; }
+          lintFixed = fx.changed;
+        }
       }
       const out = await admin.intake(rest, cfg, { ...options, fromText }, { programDir, options: { ...options, env } });
       if (out.created) appendEvent(projectRoot, activeSession, { type: 'AlmIntake', payload: { ref: out.ref, key: out.key, type: options.type } });
-      return out;
+      return lintFixed != null ? { ...out, lint_fixed: lintFixed } : out;
     }
     throw new Error(`alm ${options.action}: ação desconhecida`);
   }

@@ -116,6 +116,8 @@ function almConfig(config, options = {}) {
     ledger_guard: a.ledger_guard === true,
     search_settle_ms: Number.isFinite(Number(a.search_settle_ms)) && Number(a.search_settle_ms) >= 0 ? Number(a.search_settle_ms) : (a.ledger_guard === true ? 60_000 : 5000),
     release_version: a.release_version === true,
+    // oxespace 30/11: the repo workflow that syncs Jira on its own token; alm doctor reads its last run through gh
+    sync_workflow: a.sync_workflow ? String(a.sync_workflow) : 'jira-sync.yml',
     // One writer per program: with alm.writer set, only the session that exports OXE_ALM_WRITER=<that name> creates
     // or moves items; the others read and comment (two sessions creating the same batch duplicated 19 items).
     writer: a.writer ? String(a.writer) : null,
