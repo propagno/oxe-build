@@ -457,7 +457,7 @@ function createOpsCommandRegistry(deps = {}) {
   oxe-cc quick open <KEY> "<objetivo>" [...]                                                                              mais um card no stack da branch (vários cards num PR); vira o ativo
   oxe-cc quick switch <KEY|Q-id>                                                                                          troca o quick ativo do stack
   oxe-cc quick status | trailers | list [--stack] [--plain|--json]                                                        o quick aberto, as linhas de trailer, os quicks do projeto (--stack: o stack da branch, * = ativo)
-  oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers (com stack: o card citado no assunto, senão o ativo)
+  oxe-cc quick commit -m "<mensagem>" [<arquivos…>|--all] [--other-card] [--plain|--json]                                                o commit do quick, feito pelo CLI com os trailers (com stack: o card citado no assunto, senão o ativo; --other-card aceita citar outro card no assunto, mas os trailers continuam os do quick ativo)
   oxe-cc quick cancel [<KEY|Q-id>] --reason "…" [--evidence <url|caminho>] [--no-alm] [--apply|--dry-run] [--plain|--json]             abandona o quick (nunca "feito"); o card é comentado, não avança
   oxe-cc quick done [<KEY|Q-id>] [--verify "<comando>"] [--ci <run-id|#PR|url>] [--no-commit] [--no-alm] [--apply|--dry-run] [--plain|--json]   fecha: commits com OXE-Quick, verificação rodada pelo CLI ou o CI verde no HEAD da branch
   oxe-cc quick promote [--id <Q-...>] [--open-pr] [--base <branch>] [--title "<título>"] [--body-file <arquivo.md>] [--partial [<KEY>[,<KEY>]]] [--draft] [--dry-run] [--force] [--plain|--json]      roda check-origin, faz push da branch e abre PR com Fecha <KEY> por card (Parte de <KEY> com --partial: o merge não fecha o card)
@@ -561,6 +561,12 @@ function createOpsCommandRegistry(deps = {}) {
           } else if (action === 'start') {
             console.log(out.dry_run ? `  ${yellow}(simulação)${reset} abriria ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.would_replace ? ` · substituiria ${out.would_replace}` : ''}${out.would_stack ? ` · no stack com ${out.would_stack.join(', ')}` : ''}` : `  ${green}✓${reset} ${out.resumed ? 'retomado' : 'aberto'}: ${out.id}${out.key ? ` (${out.key})` : ''} — ${out.objective}${out.stacked ? ` · stack da branch: ${out.stack.length} quick(s), este é o ativo` : ''}`);
             console.log(`  commits deste quick levam: ${out.trailers.join(' · ')}`);
+            // oxespace 29/11 (lane D): where the quick was recorded; the main checkout with lane worktrees around is
+            // usually the wrong place — the quick attaches to THIS checkout's branch
+            if (out.location) {
+              console.log(`  registrado em: ${out.location.path}${out.location.branch ? ` (branch ${out.location.branch})` : ''}`);
+              if (out.location.main_checkout && out.location.other_worktrees > 0) console.log(`  ${yellow}!${reset} este é o checkout principal e há ${out.location.other_worktrees} worktree(s): o quick fica na branch ${out.location.branch || 'atual'}. Se a frente é numa worktree, cancele (oxe-cc quick cancel --reason "checkout errado") e abra o quick de lá.`);
+            }
             almLine(out.alm);
             if (out.dry_run) console.log(`  ${dim}simulação: nenhum registro, QUICK.md, evento ou card gravado${reset}`);
             else console.log(`  ${dim}Próximo: /oxe-quick preenche passos e verificação no QUICK.md; feche com oxe-cc quick done --verify "<comando>"${reset}`);

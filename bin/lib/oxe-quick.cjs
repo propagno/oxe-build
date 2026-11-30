@@ -236,6 +236,21 @@ function currentBranchOf(root, spawn = spawnSync) {
  * Opens a quick. `key`: the card (OXE-135) or null without ALM; `objective`: one sentence (≥ 8 chars). The same card
  * with a quick already open resumes it; another open quick refuses unless `replace`.
  */
+/**
+ * oxespace 29/11 (lane D): where a quick is recorded — this checkout and its branch — and whether it is the MAIN
+ * checkout while other worktrees exist (a lane that opens its quick from the main checkout attaches it to main's branch).
+ */
+function locationOf(root, branch) {
+  const git = (args) => { const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }); return r.status === 0 ? String(r.stdout || '').trim() : ''; };
+  const top = git(['rev-parse', '--show-toplevel']);
+  const gitDir = git(['rev-parse', '--absolute-git-dir']);
+  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const worktrees = git(['worktree', 'list', '--porcelain']).split(/\r?\n/).filter((l) => l.startsWith('worktree ')).length;
+  const norm = (p) => path.resolve(p || '.').toLowerCase();
+  const main = Boolean(gitDir && common && norm(gitDir) === norm(common));
+  return { path: top || path.resolve(root), branch: branch || null, main_checkout: main, other_worktrees: Math.max(0, worktrees - 1) };
+}
+
 function start(root, input = {}) {
   const objective = String(input.objective || '').trim();
   const key = input.key ? String(input.key).toUpperCase() : null;
@@ -283,7 +298,7 @@ function start(root, input = {}) {
     branch,
     write_set: Array.isArray(input.write_set) ? input.write_set : [],
   }, { spawn: input.spawn || spawnSync });
-  return { resumed: false, ...rec, trailers: trailers(rec), ...(stacking ? { stacked: true, stack: stackOf(root).map((r) => r.id) } : {}) };
+  return { resumed: false, ...rec, trailers: trailers(rec), location: locationOf(root, branch), ...(stacking ? { stacked: true, stack: stackOf(root).map((r) => r.id) } : {}) };
 }
 
 /**
@@ -468,8 +483,22 @@ function markClosed(root, rec, input = {}) {
  * `quick commit -m "<mensagem>" [<arquivos…> | --all]`: the commit of the open quick, made by the CLI with its
  * trailers, so a hand commit is never the hole in the origin gate. Without files or --all, what is staged.
  */
+/**
+ * oxespace 29/11 (lane D): open quicks recorded in OTHER checkouts of this repository (the git-common-dir mirror), e.g.
+ * a quick opened from the main checkout while the work happens in a lane worktree.
+ */
+function openElsewhere(root) {
+  const here = path.basename(path.resolve(root));
+  return list(root).filter((r) => r.status === 'open' && !r.local && r.worktree && r.worktree !== here);
+}
+
 function commit(root, input = {}) {
-  if (!current(root)) throw new Error('nenhum quick aberto (oxe-cc quick <KEY> "<objetivo>")');
+  if (!current(root)) {
+    const keys = subjectKeys(input.message);
+    const away = openElsewhere(root).filter((r) => !keys.length || (r.key && keys.includes(String(r.key).toUpperCase())));
+    const hint = away.length ? ` — ${away.map((r) => `${r.key || r.id} está aberto em outro checkout (${r.worktree}${r.branch ? `, branch ${r.branch}` : ''})`).join('; ')}: feche-o lá (oxe-cc quick cancel --reason "aberto no checkout errado") e abra aqui com oxe-cc quick ${away[0].key || '<KEY>'} "<objetivo>"` : '';
+    throw new Error(`nenhum quick aberto nesta worktree (oxe-cc quick <KEY> "<objetivo>")${hint}`);
+  }
   const message = String(input.message || '').trim();
   if (message.length < 4) throw new Error('informe a mensagem do commit (-m "<mensagem>")');
   // oxespace 29/11 (lane T): `quick OXE-554` was refused (OXE-553 open) and the next `quick commit -m "fix: … (OXE-554)"`

@@ -169,3 +169,23 @@ describe('quick done — o resultado é a última linha', () => {
     assert.doesNotMatch(done.stdout, /init-oxe/);
   });
 });
+
+// oxespace-00, 29/11 (lane D): a quick opened from the MAIN checkout went to main's .oxe/quick; the lane worktree's
+// quick commit then had no quick and no clue where it was.
+describe('quick — onde o quick foi registrado', () => {
+  it('start diz o checkout e se é o principal com worktrees; commit numa worktree sem quick aponta o card aberto no outro checkout', () => {
+    const dir = repo();
+    const lane = path.join(path.dirname(dir), `${path.basename(dir)}-lane`);
+    git(dir, 'worktree', 'add', '-q', '-b', 'lane-d', lane);
+    dirs.push(lane);
+    fs.mkdirSync(path.join(lane, '.oxe'), { recursive: true });
+    fs.writeFileSync(path.join(lane, '.oxe', 'config.json'), '{}');
+    const s = quick.start(dir, { key: 'OXE-505', objective: 'aberto no checkout errado de propósito' });
+    assert.equal(s.location.main_checkout, true);
+    assert.equal(s.location.other_worktrees, 1);
+    fs.writeFileSync(path.join(lane, 'w.txt'), 'w\n');
+    assert.throws(() => quick.commit(lane, { message: 'fix: w (OXE-505)', all: true }), (err) => /nenhum quick aberto nesta worktree/.test(err.message) && err.message.includes(`OXE-505 está aberto em outro checkout (${path.basename(dir)}`));
+    const fromLane = quick.start(lane, { key: 'OXE-506', objective: 'aberto na worktree certa' });
+    assert.equal(fromLane.location.main_checkout, false);
+  });
+});
