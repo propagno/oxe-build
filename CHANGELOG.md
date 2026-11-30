@@ -4,6 +4,77 @@ Todas as versões seguem [Semantic Versioning](https://semver.org/). As mudança
 
 ---
 
+## [1.23.1] — 2026-11-29
+
+Correções que saíram do benchmark de 29/11/2026 (OXE 1.23.0 contra GitHub Spec Kit 1.4.5, OpenSpec 2.2.0, GSD Core 1.23.0 e Claude Code puro, no produto Restitui) e da avaliação do código da 1.23.0. O OXE foi o único com 82/82 no oráculo oculto, mas o bench expôs falhas nas bordas do fluxo: o CR, o próximo passo, as aprovações e o peso do `.oxe/`.
+
+### Mudança de escopo, próximo passo e aprovações
+
+- **CR pelo `/oxe` não termina sem origem:** o `install --claude --ide-local` passa a instalar a guarda de origem (hook `Stop`). No bench, um CR entregue pelo roteador foi implementado direto na conversa, sem CR, sem commit e editando um teste congelado, embora o workflow proíba isso nas primeiras linhas. Com a guarda, código de produto alterado sem tarefa, quick ou CR não encerra a sessão. `--no-origin-guard` deixa de fora.
+- **Aprovações só pela pessoa:** um hook `PreToolUse` (`oxe-guard.cjs --human-only`) bloqueia o agente em `spec approve`, `runtime signoff`, `decision confirm`, `gates resolve` e qualquer `--accept-*`. Ele também mostra o comando para o usuário rodar (`! …` no Claude Code). O hook só vê as chamadas do agente: o que a pessoa roda não passa por ele.
+  - Entra com `install --claude --ide-local`, com `guards install --approval-guard` ou dentro dos guardas completos. `--no-approval-guard` e `guards.human_only: false` desligam.
+  - No bench, o agente tinha assinado N1–N24 com `--by po`.
+- **Próximo passo honesto:** com o verify verde e critérios da SPEC (julgamento ou prova extra) ainda sem sign-off com evidência, o `status` aponta o `runtime signoff` desses critérios. Antes ele apontava um `program close` que reprovava (N13–N15). A conta vem de `pendingHumanEvidence()`, a mesma do close.
+- **Origem verificável:** um trailer `OXE-Task: <fase>/T<n>` que não existe nos planos deste checkout (`.oxe/plan/*.role.json`, `PLAN.json`) vira violação `task_unknown` no `ship check-origin`. Antes bastava o formato. Fase sem plano aqui, `Tn` solto ou checkout sem `.oxe/` (CI) continuam aceitos, marcados `unverified`.
+
+### Peso do `.oxe/`
+
+No bench, quatro fases deixaram 4,6 MB em 1.741 arquivos, e o `oxe-cc gc` achava 0 itens.
+
+- **Evidência num arquivo por tentativa:** o `EvidenceStore` grava um `evidence.ndjson` por tentativa, com o conteúdo na linha, em vez de um arquivo por saída de check. Conteúdo igual é guardado uma vez (`same_as`), e acima de 64 KB ficam o começo e o fim, com o checksum do todo. Tentativas no formato antigo continuam legíveis.
+- **Estado do run enxuto:** a saída de cada check fica como cauda (1 KB se passou, 16 KB se falhou), porque a saída inteira está na evidência. O `verify-full.json` é gravado em uma linha, e só com a cauda dos checks que passaram.
+- **`gc` compacta fases fechadas sem perder evidência:** converte a evidência antiga para `evidence.ndjson` (só remove os arquivos depois de reler o novo), enxuga o JSON do run e remove o `verify-full.json`. Roda no `oxe-cc gc --apply` e na limpeza leve depois de cada `phase close`. Na cópia do `.oxe/` do bench: de 4,6 MB e 1.741 arquivos para 3,3 MB e 298.
+
+### Framework do pacote, variantes lean e estrutura
+
+- **Layout `package`:** o framework vem do pacote, e o projeto guarda só o estado. Com `install --layout package` (ou `install.repo_layout: "package"`) nada é copiado: workflows, templates, personas, agentes e schemas são lidos do pacote `oxe-cc` instalado, sempre da mesma versão da CLI.
+  - **Problema que resolve:** cada projeto, e cada worktree, carregava cerca de 1,1 MB de cópias. Depois de atualizar o pacote, elas continuavam com o texto antigo até alguém rodar `oxe-cc update`.
+  - **Personalizações:** sobreposições em `.oxe/custom/` são materializadas por cima do workflow do pacote. Uma edição à mão local continua valendo, arquivo a arquivo.
+  - **Migração:** `oxe-cc doctor --migrate-layout --to package [--apply]` remove só as cópias iguais ao pacote ou geradas (hash em `.oxe-applied.json`, mesmo de uma versão anterior), mantém as edições à mão e reaplica as sobreposições.
+  - **Resultado:** na cópia do projeto do bench, junto com o `gc`, o `.oxe/` foi de 4,6 MB e 1.741 arquivos para cerca de 2,3 MB e 151.
+  - **Padrão para projeto novo:** é `package` quando o `oxe-cc` está acessível (no PATH ou no `node_modules` do projeto). Sem ele, a instalação faz a cópia (`nested`) e diz como migrar depois.
+  - **Projeto existente:** não muda sozinho; o install sugere `doctor --migrate-layout --to package`.
+  - **Escolha explícita:** o `--local` ou um `repo_layout` no config do projeto continuam valendo; o `nested` que o template antigo gravava no `~/.oxe/config.json` não conta como escolha.
+  - **Menu interativo:** ganhou a opção 3, "do pacote".
+- **Verify e ship lean:** sob `profile: "lean"`, o `/oxe-verify` lê `lean/verify.md` (2,9 KB, antes 30 KB) e o `/oxe-ship` lê `lean/ship.md` (3,8 KB, antes 13 KB). Flags e caminhos raros continuam no workflow completo (`oxe-cc workflow path <slug> --full`).
+- **Arquivos-deus quebrados, sem mudança de comportamento:** `oxe-operational.cjs` foi de 13.742 para 8.821 linhas (−36%), com o ciclo de programa e fase, os checkpoints, o ciclo de tarefa e o `runtime execute` movidos para `bin/lib/operational/`. `oxe-cc.js` foi de 9.108 para 5.504 linhas (−40%), com os comandos `plan`/`verify`, `ship`/`grill`/`report`/`decision`, `alm`/`docs`/`trace` e `runtime` movidos para `bin/lib/commands/`. As mesmas 229 exportações; cada função movida foi conferida contra o texto original.
+
+### Outras correções
+
+- **`plan build`:** `symbols` escritos como nomes simples no arquivo de papel (`["createApp"]`) eram descartados em silêncio. Agora um nome solto vai para o primeiro arquivo de produto da tarefa, e `arquivo#nome` define o arquivo.
+- **`attention notify`:** o texto que vem do projeto não executa mais comando pelo `{summary}`. A linha de comando recebe só letras, dígitos e pontuação simples, e o texto inteiro fica em `OXE_ATTENTION_SUMMARY`.
+- **Pedidos do OxeSpace:**
+  - `quick commit` grava um merge em andamento mesmo sem mudança de arquivo;
+  - `quick commit` recusa um assunto que cita outro card que não o do quick aberto (os trailers sairiam com o card errado); `--other-card` permite a menção proposital;
+  - todo subcomando `alm` herda o bloco `alm` da worktree principal, como o `quick`, e aceita `--alm-dir`;
+  - `alm intake --type bug` avisa quando o projeto não tem tipo Bug e o card vira Task;
+  - `alm comment` converte Markdown em ADF (negrito, código, listas, blocos ```);
+  - `alm intake --apply` roda o lint do arquivo de spec e recusa quando ele falha (`--force-lint` cria mesmo assim); um texto livre, como um estudo, segue aceito;
+  - `alm search "<texto ou JQL>"`, só leitura, para procurar duplicata antes de um intake;
+  - as credenciais do Jira são lidas na hora da chamada: no Windows, um token renovado na variável de usuário vale mesmo num processo aberto antes da renovação (um `env` passado pelo SDK ou por um teste é usado como veio; `OXE_ALM_USER_ENV=0` desliga a leitura);
+  - no modo `--plain`, o texto que veio do usuário ou do Jira (título do intake, comentário, títulos do `alm list` e do `alm search`) sai como foi escrito; só os glifos do próprio CLI viram ASCII;
+  - `alm intake` termina com a chave sozinha na última linha (`tail -1`), e o `--json` traz `key` no topo;
+  - o lint do `alm intake`/`refine` diz como corrigir um "A confirmar" sem pergunta (escrever a pergunta em "## Perguntas em aberto" ou tirar a marca), e o esqueleto de task traz uma linha `_Exemplo: …_` por seção obrigatória, que o lint ignora;
+  - `quick promote --body-file` acrescenta texto sob o corpo gerado do PR;
+  - `quick promote --partial` (ou `--refs`, `--keep-open`) abre o PR com "Parte de <KEY>" em vez de "Fecha <KEY>": numa entrega parcial, o merge não fecha o card;
+  - `quick done --ci <run-id|#PR|url>` aceita o CI do GitHub Actions como verificação, para quem não pode rodar testes localmente: só fecha com todos os jobs/checks verdes no mesmo SHA do HEAD da branch, e recusa com o motivo (job vermelho, ainda rodando, HEAD diferente); o comentário do card diz "verificado pelo CI: <url> em <sha>"; com `--verify` valem as duas evidências;
+  - vários cards numa branch (stack): `quick open <KEY> "<objetivo>"`, ou `quick <KEY>` com outro card aberto na mesma branch, põe o card no stack e o torna ativo; `quick switch <KEY>` troca o ativo e `quick list --stack` mostra o stack; `quick commit` vai para o card citado no assunto (sem chave, o ativo) e recusa dois cards abertos no mesmo assunto ou um card fora do stack; `quick done <KEY>` fecha um card só; `quick promote` escreve uma linha "Fecha <KEY>" por card, com os commits agrupados por card, e `--partial <KEY>[,<KEY>]` deixa só esses como "Parte de".
+  - trem de merge serial: `ship queue <pr>` confere o CI no head exato do PR (todo check concluído e verde; skipped e neutral passam) e recusa listando os vermelhos e os pendentes. Depois marca o pr:ready com `scripts/pr-ready.mjs` (sem argumentos), `ship.merge_train.ready_cmd` ou o rótulo `pr:ready`. O comando roda na worktree da branch do PR, no head do PR e com `OXE_CC`; ele recusa quando não há essa worktree ou quando o HEAD dela é outro. Em seguida põe o rótulo da fila numa chamada separada do `gh`, porque o hook lê a linha de comando inteira, e só com o marcador `.claude/pr-ready/<sha>.json` do head verde no checkout principal (`ready_marker`): o hook PreToolUse do repositório não vê um subprocesso, então o `ship queue` faz a mesma checagem. Por fim acorda o trem (`wake_cmd` ou `gh workflow run <workflow>`). Sem `--apply`, só mostra o plano;
+  - PR ejetado pelo trem: o `ship status` mostra "ejetado pelo trem: <motivo> — oxe-cc ship requeue <pr>" quando o remoto está à frente só pelo "Merge branch 'main' into …". O `ship requeue <pr> --apply` avança a branch local com `git merge --ff-only`, confere o CI no head novo e reenfileira. Se houver commits locais que o remoto não tem, ele recusa: não faz rebase nem force;
+  - PRs empilhados: `ship stack <pr> --after <base>` (ou `ship queue <pr> --after <base>`) grava a dependência em `<git common dir>/oxe/pr-stack.json`, que todas as worktrees veem. O `ship queue` espera o merge da base, e o `ship status` mostra "#1306 espera #1293";
+  - lanes paralelas: `lanes register [--files <glob,...>] [--card <KEY>]` grava, para a worktree atual, a branch, os cards e os arquivos que ela vai tocar (sem `--files`, o diff contra a base mais a árvore de trabalho) em `<git common dir>/oxe/lanes.json`, ao lado das leases de agentes. `lanes list` mostra todas e poda as que perderam a worktree. `lanes conflicts` roda `git merge-tree --write-tree` em cada par de branches (com git anterior à 2.38, `git merge-tree <base> <a> <b>`): mostra os conflitos com os caminhos e sai com 1; um par que mergeia limpo, mas toca os mesmos arquivos registrados, sai como nota;
+  - orçamento de CI por lane: `lanes ci-dispatched` conta um despacho (chame depois do `gh workflow run`), `lanes budget` mostra usado/limite e `--set <n>` troca o limite. O padrão vem de `lanes.ci_budget`; sem a chave, não há limite. Acima do limite, `ci-dispatched` avisa e sai com 3, sem bloquear mais nada;
+  - `release status <versão>` responde "o que falta para a tag?" numa leitura só: os cards `release-blocker` da versão (`release.blocker_jql`, padrão `fixVersion = "{version}" AND labels = release-blocker`) com o status no Jira, os PRs abertos e mergeados, o CI do head de cada PR aberto, o gate do trem (na fila, pronto ou ejetado) e os follow-ups abertos (links "relates" e "is blocked by"). Termina com "pronto para a tag" (sai 0) ou "faltam N: …" (sai 1). O `release-readiness` continua como estava, para gates e assets.
+  - CR de teste congelado como artefato: `cr open [<KEY|CR-id>] --test <arquivo> [--assertion "<nome ou linhas>"]… --reason "…" [--card <KEY>]` registra o pedido pendente em `changes.ndjson`. `cr approve <id> --by po|tl [--note "…"] [--apply]` grava quem aprovou e quando e carimba `OXE-CR: <id> · aprovado por <po|tl> em <data> · <card> · escopo: …` no cabeçalho de cada teste, na sintaxe de comentário do arquivo e depois do shebang; aprovar de novo troca o carimbo, sem repetir. Com `--apply` e card, um comentário curto vai ao card. A edição do teste sob CR aprovado é aceita no `runtime commit-task`, registrada pelo mesmo caminho do `plan amend-test` (`--reason <id>`, `--by` de quem aprovou); sem CR aprovado continua `acceptance_tampered`, e depois que o conteúdo do CR entra num commit, uma edição nova volta a ser adulteração. `cr list [--pending]`, `cr show <id>` e `cr apply [<id>]` (registra agora, sem esperar o commit-task). O `cr approve` é da pessoa: o hook bloqueia o agente;
+  - `decision "<texto>" --by po|tl --card <KEY> [--adr] [--apply]` registra a decisão do PO ou do tech lead com autor e card e, com `--apply`, comenta no card em Markdown (**Decisão (PO|TL)**, o texto, quem, data e D-NN). `--adr` escreve o ADR mesmo com `adr: false`. Com `--by po|tl`, o hook bloqueia o agente, que continua propondo com `decision add --proposed`; `decision add|status|import|publish` não mudaram;
+  - `alm evidence <KEY> --file <relatório.md|relatório.json> [--title "…"] [--apply]` mantém no card uma seção única "Evidência de desempenho (OXE)", substituída a cada publicação em vez de virar comentário novo (no transporte MCP, vai à fila com `upsert_marker`). O `.md` vai como está; o `.json` (linhas, ou `{rows, runs}`) vira tabela com colunas Antes/Depois/Δ e as execuções como links. Com `--title`, cada relatório é uma subseção, e um título repetido substitui só a sua. Sem `--apply`, só simula.
+  - `alm comment` termina numa linha curta de resultado, com só o começo da primeira linha do texto, e não posta de novo o mesmo texto no mesmo card dentro de `alm.comment_dedupe_minutes` (padrão 10; 0 desliga; `--force` posta assim mesmo). Antes, o texto inteiro vinha depois do "comentado", e quem o rodava de novo duplicava o comentário;
+  - `quick <KEY>` diz onde o quick ficou registrado (checkout e branch) e avisa quando é o checkout principal com outras worktrees. Um `quick commit` numa worktree sem quick aponta o quick do mesmo card aberto em outro checkout e como trazê-lo. A ajuda diz que o `--other-card` mantém os trailers do quick ativo.
+- **Docs:**
+  - o QUICKSTART segue a trilha principal (sem o legado `/oxe-scan`, com `/oxe-ship`);
+  - o README lista o profile `lean`;
+  - a tabela "Versões publicadas" registra a 1.23.0 no npm.
+
 ## [1.23.0] — 2026-11-28
 
 Construída ponta a ponta com o próprio `oxe-build` em perfil `lean` (`OB-61`..`OB-76`, 11 fases `F1`–`F11`, 18 entregas `OXB-230-01`..`OXB-230-18`, ADR `D-8`) eliminando os atritos reais observados no corte de `v1.22.2` e no dogfooding da `v1.23.0`, fechando os loops automáticos da `1.22.2`, inaugurando o ecossistema aberto com servidor MCP nativo (`15` tools), ALM GitHub/GitLab Issues, Dashboard v2 multi-agente simplificado ao vivo, Strangler Fig Fatia 3 (`D-6`), a experiência autônoma ponta a ponta **`oxe-cc primer` + `oxe-cc deliver`** (Chat-Driven, Terminal Headless, smoke HTTP real, auto-branch/commit e ondas paralelas disjuntas) e a facade ergonômica **`createClient(projectRoot)` com ESM nativo** — com **zero novas dependências npm de produção**.

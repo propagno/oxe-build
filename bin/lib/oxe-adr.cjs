@@ -58,6 +58,7 @@ function renderAdr(d, byId = new Map(), fileMap = null) {
   if (Array.isArray(d.criteria) && d.criteria.length) lines.push(`- **Critérios:** ${d.criteria.join(', ')}`);
   if (Array.isArray(d.stories) && d.stories.length) lines.push(`- **Histórias:** ${d.stories.map((s) => (d.story_keys && d.story_keys[s] ? `${s} (${d.story_keys[s]})` : s)).join(', ')}`);
   lines.push(`- **Por:** ${d.by || '—'}`);
+  if (d.card) lines.push(`- **Card:** ${d.card}`);
   if (d.supersedes) lines.push(`- **Substitui:** [${d.supersedes}](${resolveFile(map.get(d.supersedes) || { id: d.supersedes }, fileMap) || ''})`);
   if (d.source) lines.push(`- **Origem:** ${d.source}`);
   lines.push('');

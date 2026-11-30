@@ -47,8 +47,12 @@ function render(root) {
 function notify(root, cfg, item) {
   const cmd = cfg && cfg.attention && cfg.attention.notify;
   if (!cmd) return null;
-  const summary = `[OXE] ${item.what} — ${item.why} → ${item.command}`.replace(/["`$]/g, "'");
-  const env = { ...process.env, OXE_ATTENTION_ID: item.id, OXE_ATTENTION_SUMMARY: summary };
+  // 1.23.1 (code review): the summary goes into a shell command line; quoting only ", ` and $ let ; & | < > % ^ !
+  // and newlines through, and item.what/why come from project files. Keep letters, digits and plain punctuation;
+  // the whole text is still in OXE_ATTENTION_SUMMARY for a notifier that reads the environment.
+  const full = `[OXE] ${item.what} — ${item.why} → ${item.command}`;
+  const summary = full.replace(/[^\p{L}\p{N} .,:@/()[\]_+=#→—-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const env = { ...process.env, OXE_ATTENTION_ID: item.id, OXE_ATTENTION_SUMMARY: full };
   for (const k of Object.keys(env)) if (/^OXESPACE_/i.test(k)) delete env[k];
   const r = spawnSync(String(cmd).replace(/\{summary\}/g, summary), { cwd: root, shell: true, env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
   return { status: r.status, error: r.error ? String(r.error) : null };

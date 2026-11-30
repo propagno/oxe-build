@@ -78,13 +78,22 @@ function applyAll(root, options = {}) {
   const wfDir = WF_DIR(root);
   const pkgDir = options.pkgDir || path.join(__dirname, '..', '..', 'oxe', 'workflows');
   const out = { reapplied: 0, decisions: [], workflows: [] };
+  // 1.23.1: in the package layout there is no copy to patch — each workflow with an overlay in .oxe/custom/ is
+  // materialized in .oxe/workflows/ from the package base; the rest keeps coming from the package
+  const packageLayout = require('./oxe-layout.cjs').isPackageLayout(root);
+  const overlaid = (() => { try { return [...new Set(fs.readdirSync(CUSTOM(root)).filter((n) => n.endsWith('.json')).map((n) => `${n.replace(/(\.user)?\.json$/, '')}.md`))]; } catch { return []; } })();
+  if (packageLayout && overlaid.length) fs.mkdirSync(wfDir, { recursive: true });
   if (!fs.existsSync(wfDir)) return out;
   const hashes = {};
-  for (const name of fs.readdirSync(wfDir).filter((n) => n.endsWith('.md'))) {
+  const names = new Set(fs.readdirSync(wfDir).filter((n) => n.endsWith('.md')));
+  if (packageLayout) for (const n of overlaid) if (fs.existsSync(path.join(pkgDir, n))) names.add(n);
+  for (const name of names) {
     const pkgFile = path.join(pkgDir, name);
     const base = fs.existsSync(pkgFile) ? fs.readFileSync(pkgFile, 'utf8') : fs.readFileSync(path.join(wfDir, name), 'utf8');
     const ov = overlayFor(root, name);
-    if (ov.empty) { hashes[name] = sha(fs.readFileSync(path.join(wfDir, name), 'utf8')); continue; }
+    // package layout: a local file with no overlay is a hand edit, not something this apply generated — never record it
+    // as applied (a later migrate would take it for a generated copy and remove it)
+    if (ov.empty) { if (!packageLayout) hashes[name] = sha(fs.readFileSync(path.join(wfDir, name), 'utf8')); continue; }
     const r = apply(base, ov);
     fs.writeFileSync(path.join(wfDir, name), r.text);
     hashes[name] = sha(r.text);

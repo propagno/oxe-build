@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
-import { EvidenceStore } from '../src/evidence/evidence-store';
+import { EvidenceStore, EVIDENCE_FILE, MAX_INLINE_BYTES } from '../src/evidence/evidence-store';
 import type { EvidenceCollectOptions } from '../src/evidence/evidence-store';
 
 function tmpDir(): string {
@@ -24,15 +24,18 @@ describe('EvidenceStore', () => {
     assert.ok(ev.evidence_id.includes('T1'));
     assert.equal(ev.type, 'stdout');
     assert.ok(ev.checksum !== null && ev.checksum.length === 16);
-    assert.ok(fs.existsSync(path.join(dir, ev.path)));
+    assert.ok(fs.existsSync(path.join(dir, ev.path.split('#')[0])));
+    assert.ok(ev.path.endsWith(`${EVIDENCE_FILE}#${ev.evidence_id}`));
   });
 
-  test('collect writes correct content to disk', async () => {
+  test('collect stores the content inline in one evidence.ndjson per attempt', async () => {
     const store = new EvidenceStore(dir);
     const content = JSON.stringify({ exit_code: 0, tests: 42 });
     const ev = await store.collect('summary', content, opts);
-    const onDisk = fs.readFileSync(path.join(dir, ev.path), 'utf8');
-    assert.equal(onDisk, content);
+    const got = await store.get(ev.evidence_id, opts);
+    assert.equal(got!.content.toString('utf8'), content);
+    const attemptDir = path.dirname(path.join(dir, ev.path.split('#')[0]));
+    assert.deepEqual(fs.readdirSync(attemptDir), [EVIDENCE_FILE]);
   });
 
   test('list returns all evidence for an attempt', async () => {
@@ -65,14 +68,49 @@ describe('EvidenceStore', () => {
     assert.equal(result, null);
   });
 
-  test('multiple collects of same type get sequenced filenames', async () => {
+  test('multiple collects of same type get sequenced ids in the same file', async () => {
     const store = new EvidenceStore(dir);
     const o: EvidenceCollectOptions = { ...opts, run_id: 'r004' };
     const ev1 = await store.collect('stdout', 'first', o);
     const ev2 = await store.collect('stdout', 'second', o);
-    assert.notEqual(ev1.path, ev2.path);
-    assert.ok(ev1.path.endsWith('stdout.txt'));
-    assert.ok(ev2.path.endsWith('stdout-2.txt'));
+    assert.notEqual(ev1.evidence_id, ev2.evidence_id);
+    assert.ok(ev1.evidence_id.endsWith('stdout-1'));
+    assert.ok(ev2.evidence_id.endsWith('stdout-2'));
+    assert.equal(ev1.path.split('#')[0], ev2.path.split('#')[0]);
+  });
+
+  test('identical content is stored once and still read back by each id', async () => {
+    const store = new EvidenceStore(dir);
+    const o: EvidenceCollectOptions = { ...opts, run_id: 'r007' };
+    const a = await store.collect('stdout', 'same output', o);
+    const b = await store.collect('stdout', 'same output', o);
+    const file = path.join(dir, a.path.split('#')[0]);
+    assert.equal((fs.readFileSync(file, 'utf8').match(/same output/g) || []).length, 1);
+    assert.equal((await store.get(b.evidence_id, o))!.content.toString('utf8'), 'same output');
+  });
+
+  test('content over the inline limit keeps head and tail, with the checksum of the whole', async () => {
+    const store = new EvidenceStore(dir);
+    const o: EvidenceCollectOptions = { ...opts, run_id: 'r008' };
+    const big = 'H' + 'x'.repeat(MAX_INLINE_BYTES * 2) + 'T';
+    const ev = await store.collect('log', big, o);
+    const got = (await store.get(ev.evidence_id, o))!.content.toString('utf8');
+    assert.ok(got.length < big.length && got.startsWith('H') && got.endsWith('T') && got.includes('bytes omitidos'));
+  });
+
+  test('an attempt written by an older release (index.json + files) is still read', async () => {
+    const store = new EvidenceStore(dir);
+    const o: EvidenceCollectOptions = { ...opts, run_id: 'r-legacy' };
+    const attemptDir = path.join(dir, '.oxe', 'evidence', 'runs', 'r-legacy', 'T1', 'attempt-1');
+    fs.mkdirSync(attemptDir, { recursive: true });
+    fs.writeFileSync(path.join(attemptDir, 'stdout.txt'), 'old output');
+    const rel = path.relative(dir, path.join(attemptDir, 'stdout.txt'));
+    fs.writeFileSync(path.join(attemptDir, 'index.json'), JSON.stringify([{ evidence_id: 'ev-old-1', attempt_id: 'T1-a1', type: 'stdout', path: rel, checksum: 'x', created_at: '2026-11-01T00:00:00.000Z' }]));
+    assert.equal((await store.list(o)).length, 1);
+    assert.equal((await store.get('ev-old-1', o))!.content.toString('utf8'), 'old output');
+    const added = await store.collect('stdout', 'new output', o);
+    assert.ok(added.evidence_id.endsWith('stdout-2'));
+    assert.equal((await store.listByRun('r-legacy')).length, 2);
   });
 
   test('binary content stored without corruption', async () => {

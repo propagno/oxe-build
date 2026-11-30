@@ -15,7 +15,7 @@ Desenvolvimento assistido por IA com especificação, contexto persistente, exec
 npx oxe-cc@latest
 ```
 
-**Versão:** `1.23.0` · **Node.js:** `>=18`
+**Versão:** `1.23.1` · **Node.js:** `>=18`
 
 </div>
 
@@ -462,6 +462,7 @@ Flags relevantes:
 | `--ide-global` | instala integrações no HOME do usuário |
 | `--local` | layout mínimo em `.oxe/` |
 | `--layout core` | assets estáticos (workflows, templates, personas, schemas…) em `.oxe/core/`, raiz `.oxe/` com até 5 entradas; projeto existente: `oxe-cc doctor --migrate-layout --apply` |
+| `--layout package` | nenhuma cópia do framework: workflows, templates, personas, agentes e schemas vêm do pacote `oxe-cc` instalado (sempre a mesma versão da CLI) e o projeto guarda só o estado (~1 MB a menos por projeto e por worktree); personalizações em `.oxe/custom/` são materializadas por cima; **padrão para projeto novo quando o `oxe-cc` está no PATH ou no `node_modules`** (sem ele, a cópia `nested`); projeto existente: `oxe-cc doctor --migrate-layout --to package --apply` |
 | `--global` | layout clássico com `oxe/` canônico na raiz |
 | `--oxe-only` | instala o núcleo sem integrações de IDE |
 | `--dry-run` | mostra as alterações sem gravar |
@@ -496,6 +497,7 @@ Defina `profile` em `.oxe/config.json`:
 | `fast` | manutenção de baixo risco | menos discussão e verificação rápida |
 | `strict` | segurança, API pública, dados e releases | discussão, verificação profunda e UAT |
 | `legacy` | brownfield e stacks pouco conhecidas | investigação e verificação thorough |
+| `lean` | contrato fechado, time que quer menos cerimônia | os mesmos testes congelados, gates e sign-off; plano = testes + arquivo de papel (`oxe-cc plan build`), workflows `oxe/workflows/lean/`, `phase close` fecha a fase sem agente |
 
 ```json
 {
@@ -556,6 +558,9 @@ oxe-cc azure operations list
 | `oxe-cc plan build --from <papéis> [--auto-close-imports] [--fix-stale-paths] [--pair-as-deps]` | monta PLAN.json, PLAN.md e o pack a partir dos planos de papel; fecha o escopo com quem importa um arquivo removido, corrige um caminho que foi movido e ordena o contrato antes de quem o consome |
 | `oxe-cc decision add --title "…" [--context "…"] [--consequences "…"] [--check "<cmd>"] [--alt "texto::motivo"] [--supersedes D-…]` | registra uma decisão em `.oxe/program/decisions.ndjson` e publica o ADR em `docs/adr/` (`adr: false` desliga; `adr: { "dir": "…" }` muda a pasta). O `--check` vira gate no verify da fase |
 | `oxe-cc decision status <id> <active\|superseded\|retired> --reason "…" [--superseded-by D-…]` | muda o status de uma decisão (o registro continua só de acréscimo); o ADR e o índice acompanham, e o `plan lint` avisa tarefa que cita decisão não vigente |
+| `oxe-cc decision "<texto>" --by po\|tl --card <KEY> [--adr] [--apply]` | a decisão do PO ou do tech lead tomada no card: vai para o registro com autor e card e, com `--apply`, vira um comentário Markdown no card (**Decisão (PO\|TL)**, o texto, quem, data e D-NN); `--adr` escreve o ADR mesmo com `adr: false`. É aprovação da pessoa: o hook bloqueia o agente (ele propõe com `decision add --proposed`) |
+| `oxe-cc cr open [<KEY\|CR-id>] --test <arquivo> [--assertion "…"]… --reason "…" [--card <KEY>]` · `cr approve <id> --by po\|tl [--note "…"] [--apply]` · `cr list [--pending]` · `cr show <id>` · `cr apply [<id>]` | o CR para mudar teste de aceite **congelado**: `open` registra arquivos, asserções e motivo; `approve` (só a pessoa — o hook bloqueia o agente) grava quem e quando e carimba `OXE-CR: …` no cabeçalho de cada teste; a mudança no teste é aceita no `runtime commit-task` (registrada como `plan amend-test --reason <CR>`), sem CR continua `acceptance_tampered` |
+| `oxe-cc alm evidence <KEY> --file <relatório.md\|relatório.json> [--title "…"] [--apply]` | evidência de desempenho no card numa seção única "Evidência de desempenho (OXE)", substituída a cada publicação; `.json` (linhas ou `{rows, runs}`) vira tabela Antes/Depois/Δ com as execuções como links; `--title` faz subseções |
 | `oxe-cc decision import [--from .oxe/DISCUSS.md]` · `oxe-cc decision publish [--out <pasta>]` | traz a tabela D-NN do DISCUSS para o registro, com os mesmos IDs · regera os ADRs e o `README.md` da pasta, preservando o texto escrito fora dos marcadores |
 | `oxe-cc grill start|ask|answer|fact|defer|confirm|term|conflict|resolve|status|close|export` | a descoberta da spec como árvore de decisões: uma pergunta por vez, cada uma com a resposta recomendada, retomável entre sessões (`.oxe/grill/`). O `close` só aceita sem ramo aberto, sem contradição e com glossário, e então grava `.oxe/GLOSSARY.md` e as decisões (→ ADRs) |
 | `oxe-cc spec check [--fast]` · `oxe-cc spec approve --by <papel>` | portão de qualidade do upstream (R→A, Risco e Como verificar, PRD, glossário, grill fechado, decisões, RFC para P0/P1, ROADMAP) · aprovação registrada, só sobre check verde |
@@ -678,12 +683,13 @@ O pipeline de release (`.github/workflows/release.yml`) roda no push de uma tag 
 
 ### Versões publicadas
 
-Conferido em 28/11/2026 com `npm view oxe-cc versions`, `git tag` e `gh release list`. Só as versões com ✓ na coluna npm podem ser instaladas (`npx oxe-cc@<versão>`). O CHANGELOG marca com **Distribuição** cada versão que não chegou ao npm.
+Conferido em 29/11/2026 com `npm view oxe-cc versions`, `git tag` e `gh release list`. Só as versões com ✓ na coluna npm podem ser instaladas (`npx oxe-cc@<versão>`). O CHANGELOG marca com **Distribuição** cada versão que não chegou ao npm.
 
 | Versão | npm | Tag | GitHub Release | Observação |
 |---|:---:|:---:|:---:|---|
-| 1.23.0 | — | — | — | em preparação na branch `release/1.23.0` |
-| 1.22.2 | ✓ `latest` | ✓ | ✓ | atual |
+| 1.23.1 | — | — | — | em preparação na branch `release/1.23.1` |
+| 1.23.0 | ✓ `latest` | ✓ | ✓ | atual; publicada à mão em 29/11 (sem provenance), pois o `publish-npm` do CI pediu OTP |
+| 1.22.2 | ✓ | ✓ | ✓ | |
 | 1.22.1 | — | — | — | interna, entrou na 1.22.2 |
 | 1.22.0 | ✓ | ✓ | ✓ | |
 | 1.21.2 | — | ✓ | ✓ | não publicada no npm |

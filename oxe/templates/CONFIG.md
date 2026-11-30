@@ -179,12 +179,50 @@ Os checks pesados (e2e, build empacotado, Android) rodam no CI do repositório n
 ## Entrega e CI (`ship`)
 
 ```json
-"ship": { "train_labels": ["na-fila", "no-batch", "fix-main"] }
+"ship": {
+  "train_labels": ["na-fila", "no-batch", "fix-main"],
+  "merge_train": {
+    "queue_label": "na-fila",
+    "ready_label": "pr:ready",
+    "ready_cmd": "node scripts/pr-ready.mjs",
+    "ready_marker": ".claude/pr-ready/{sha}.json",
+    "wake_cmd": null,
+    "workflow": "merge-train.yml",
+    "merge_pattern": "^Merge branch 'main' into "
+  }
+}
 ```
+
+- **`ship.merge_train`** é usado por `oxe-cc ship queue | requeue | stack`. Sem `--apply`, os comandos só mostram o plano. Todas as chaves são opcionais:
+  - `queue_label`: o rótulo que põe o PR na fila. Sem ele, vale o primeiro de `train_labels` e, sem esse, `na-fila`.
+  - `ready_label`: o rótulo de pronto, usado quando não há `ready_cmd` nem `scripts/pr-ready.mjs`. O padrão é `pr:ready`.
+  - `ready_cmd`: o comando que marca o pr:ready. Ele roda na worktree que tem a branch do PR em checkout, e o HEAD dela precisa ser o head do PR; sem essa worktree, ou com outro HEAD, o comando recusa e diz qual. O ambiente recebe `OXE_CC` com o caminho deste `oxe-cc.js`. `{pr}` vira o número do PR só quando está no texto; o número nunca é acrescentado no fim. Sem `ready_cmd`, roda `node scripts/pr-ready.mjs`, sem argumentos, se o arquivo existir.
+  - `ready_marker`: o marcador que o pr:ready grava, relativo ao checkout principal (o pai do `git rev-parse --git-common-dir`); `{sha}` é o head exato do PR. O padrão é `.claude/pr-ready/{sha}.json`. Antes do rótulo da fila, o arquivo precisa existir, ser JSON e estar verde: `ok: true`, `status`, `result` ou `verdict` em `green`, `pass`, `passed`, `ok` ou `success`, ou `conclusion: success`. Senão, recusa com "marcador pr:ready ausente/não verde para <sha7> em <caminho>". A checagem vale quando `ready_marker` está configurado ou quando `.claude/pr-ready/` existe no checkout principal. Ela existe porque o hook PreToolUse do repositório não vê o `gh` chamado por um subprocesso; o `ship requeue` faz a mesma checagem.
+  - `wake_cmd` ou `workflow`: como acordar o trem. No OxeSpace, o trem dispara em `pull_request_target: [labeled]`, num cron de 10 minutos e em `workflow_dispatch`; o `workflow: "merge-train.yml"` acorda com `gh workflow run merge-train.yml`. Sem nenhum dos dois, não há passo de acordar: o rótulo ou o cron acordam o trem.
+  - `merge_pattern`: a regex do assunto do merge que o trem empurra ao ejetar. O padrão é `Merge branch '<base>' into `.
+- O pr:ready e o rótulo da fila nunca vão na mesma chamada do `gh`.
+- O motivo da ejeção é o último comentário do PR que começa com `merge-train: left the queue:`.
+- A pilha de PRs (`ship stack <pr> --after <base>`) fica em `<git common dir>/oxe/pr-stack.json`, que todas as worktrees do clone veem. Fora de git, fica em `.oxe/program/pr-stack.json`.
 
 - `oxe-cc ship status --pr <n> | --card <KEY> | --repo` mostra o veredito de CI de um PR (de fase ou não), dos PRs que citam o card no título, na descrição ou no branch, ou de todos os PRs abertos, com os rótulos do trem (`train_labels`). Os vereditos: verde, rodando, falha conhecida (com o `gh run rerun <id> --failed`), VERMELHO (falha nova), sem leitura.
 - `--comment --apply` põe o veredito no PR, num comentário "CI (OXE)" atualizado no lugar. É lá que o trem, a CI e as pessoas leem; um arquivo local nunca chega a eles.
 - **Falhas conhecidas do repositório:** `oxe-cc ship known-failure add "<teste>" --item <KEY> --pr <n do conserto>` grava em `<git common dir>/oxe/`. Todas as worktrees do clone veem a mesma lista, e o arquivo fica fora de qualquer checkout e de qualquer commit. A falha expira quando o PR do conserto é mergeado: o conserto entrou na main, e um vermelho depois disso é regressão. `ship known-failure prune` remove as expiradas. As entradas antigas de uma worktree (`.oxe/program`) continuam legíveis como `wt:KF-n`.
+
+## Lanes paralelas e prontidão da release (`lanes`, `release`)
+
+```json
+"lanes": { "ci_budget": 6, "base": "origin/main" },
+"release": {
+  "blocker_jql": "fixVersion = \"{version}\" AND labels = release-blocker",
+  "done_states": ["Done", "Na main", "Homologado"]
+}
+```
+
+- **`lanes.ci_budget`**: quantos despachos de CI cada lane pode fazer (`oxe-cc lanes ci-dispatched` conta um, `oxe-cc lanes budget` mostra usado/limite). Acima do limite, `ci-dispatched` avisa e sai com 3; nada mais é bloqueado. Sem a chave, não há limite. `lanes budget --set <n>` troca o limite da lane atual e `--set <n> --all` o padrão de todas; os dois ficam no registro das lanes e valem antes da chave.
+- **`lanes.base`**: a base de `lanes register` (arquivos do diff) e de `lanes conflicts`. O padrão é o primeiro que existir entre `origin/main`, `main` e `master`.
+- O registro das lanes fica em `<git common dir>/oxe/lanes.json`, ao lado das leases de agentes: todas as worktrees do clone veem o mesmo. Uma lane cuja worktree sumiu é podada no próximo `lanes list`.
+- **`release.blocker_jql`**: a JQL dos cards que seguram a tag em `oxe-cc release status <versão>`. `{version}` vira a versão como foi digitada. Sem `project` na JQL, ela é limitada ao projeto do bloco `alm`. O padrão é `fixVersion = "{version}" AND labels = release-blocker`.
+- **`release.done_states`**: os estados do Jira em que o card conta como entregue. O padrão é Done, Concluído, Closed, Fechado, Resolved, Homologado, Lançado e Released, mais os estados `integrated`, `accepted` e `released` de `alm.states`. A lista configurada substitui tudo isso.
 
 ## Origem dos commits (`origin`)
 
@@ -234,7 +272,7 @@ Keys explícitas no `config.json` **prevalecem** sobre os valores do profile.
 | Chave | Tipo | Significado |
 |-------|------|-------------|
 | `profile` | string | `recommended` (Cursor+Copilot), `cursor`, `copilot`, `core` (só `.oxe`/workflows no projeto, sem integrações em `~`), `cli` (+ Copilot CLI / skills), `all_agents` (multi-plataforma como `--all-agents`). |
-| `repo_layout` | string | `nested` = só `.oxe/workflows` (padrão enxuto); `classic` = pasta `oxe/` na raiz + `.oxe/`; `core` = assets estáticos em `.oxe/core/` (raiz `.oxe/` enxuta; `--layout core`, migração por `oxe-cc doctor --migrate-layout --apply`). Equivale a `--local` / `--global` quando não passa essas flags. |
+| `repo_layout` | string | `nested` = só `.oxe/workflows` (padrão enxuto); `classic` = pasta `oxe/` na raiz + `.oxe/`; `core` = assets estáticos em `.oxe/core/` (raiz `.oxe/` enxuta; `--layout core`, migração por `oxe-cc doctor --migrate-layout --apply`); `package` = sem cópia: o framework vem do pacote instalado, mesma versão da CLI (`--layout package`, migração por `oxe-cc doctor --migrate-layout --to package --apply`, que remove só as cópias iguais ao pacote ou geradas e mantém edições à mão). Equivale a `--local` / `--global` quando não passa essas flags. |
 | `vscode` | boolean | Se `true`, copia `.vscode/settings.json` do pacote quando o layout for `classic`. |
 | `include_commands_dir` | boolean | Com layout `classic`, copiar `commands/oxe/` para o repo. |
 | `include_agents_md` | boolean | Com layout `classic`, copiar `AGENTS.md` para a raiz. |

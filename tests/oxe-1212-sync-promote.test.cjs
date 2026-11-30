@@ -388,7 +388,9 @@ describe('OXB-157: the promote base is the remote branch, not a stale local one'
     git(other, 'add', '-A'); git(other, 'commit', '-qm', 'news'); git(other, 'push', '-q', 'origin', 'main');
     const res = op.resolvePromoteBase(dir, 'main', 'origin');
     assert.equal(res.ref, 'origin/main');
-    assert.match(res.warnings.join('\n'), /a branch local main está 1 commit\(s\) atrás de origin\/main/);
+    // 1.23.1 (oxespace 29/11): informational — a note, not a warning, since the base used is already the remote ref
+    assert.match((res.notes || []).join('\n'), /branch local main 1 commit\(s\) atrás de origin\/main/);
+    assert.doesNotMatch(res.warnings.join('\n'), /atrás de/);
     assert.equal(op.resolvePromoteBase(dir, 'origin/main', 'origin').ref, 'origin/main');
     const sha = git(dir, 'rev-parse', 'main');
     assert.equal(op.resolvePromoteBase(dir, sha, 'origin').ref, sha);

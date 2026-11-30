@@ -102,7 +102,7 @@ describe('A23 — Layout enxuto .oxe/core/, resolução retroativa e doctor --mi
   it('OXB-230-23: oxe-cc doctor --migrate-layout ensaia sem mexer, --apply move para .oxe/core/ e a segunda execução não tem nada a mover', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxe-a23-migrate-'));
     try {
-      run(['install', '--dir', tmp, '--ide-local', '--force']);
+      run(['install', '--dir', tmp, '--ide-local', '--local', '--force']); // 1.23.1: --local = nested (the default may be the package layout)
       const oxe = path.join(tmp, '.oxe');
       assert.ok(fs.existsSync(path.join(oxe, 'workflows', 'plan.md')), 'pré-condição: install nested com .oxe/workflows');
       fs.writeFileSync(path.join(oxe, 'STATE.md'), '# estado do projeto\n', 'utf8');
@@ -157,7 +157,9 @@ describe('A23 — Layout enxuto .oxe/core/, resolução retroativa e doctor --mi
 
     const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
     const changelog = read('CHANGELOG.md');
-    const top = changelog.slice(changelog.indexOf('## ['), changelog.indexOf('## [', changelog.indexOf('## [') + 4));
+    // the 1.23.0 section (it stopped being the top one when 1.23.1 came in)
+    const at = changelog.indexOf('## [1.23.0]');
+    const top = changelog.slice(at, changelog.indexOf('## [', at + 4));
     assert.match(top, /1\.23\.0/);
     assert.ok(top.includes('--layout core'), 'CHANGELOG 1.23.0 sem --layout core');
     assert.ok(top.includes('doctor --migrate-layout'), 'CHANGELOG 1.23.0 sem doctor --migrate-layout');

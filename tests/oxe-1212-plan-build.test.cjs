@@ -66,6 +66,23 @@ describe('OXB-097: plan build', () => {
   });
 });
 
+describe('1.23.1: symbols written as plain names in the role file', () => {
+  it('a bare name goes to the first product file of the task; path#name names its file (bench 29/11: they were dropped)', () => {
+    const dir = project();
+    write(dir, 'roles/plain.json', { role: 'backend', tasks: [
+      { rid: 'R1', title: 'fila', files: ['src/queue.ts', 'tests/acceptance/queue.test.ts'], edited: ['src/queue.ts'], acceptance: ['A1'], verify: { commands: ['npx vitest run tests/queue'] } },
+      { rid: 'R2', title: 'compartilhado', files: ['src/shared.ts'], edited: ['src/shared.ts'], acceptance: ['A2'], symbols: ['sharedHelper', 'src/shared.ts#otherExport'], verify: { commands: ['npx vitest run tests/shared'] } },
+    ], acceptance_tests: [{ criterion: 'A1', files: ['tests/acceptance/queue.test.ts'], command: 'npx vitest run tests/acceptance/queue.test.ts', proves: ['enfileira e drena'] }] });
+    const r = spawnSync(process.execPath, [CLI, 'plan', 'build', '--from', 'roles/plain.json', '--dir', dir], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const pack = JSON.parse(fs.readFileSync(path.join(dir, '.oxe', 'IMPLEMENTATION-PACK.json'), 'utf8'));
+    const t2 = pack.tasks.find((x) => x.symbols.some((s) => s.name === 'sharedHelper'));
+    assert.ok(t2, JSON.stringify(pack.tasks.map((x) => x.symbols)));
+    assert.deepEqual(t2.symbols.map((s) => `${s.path}#${s.name}`).sort(), ['src/shared.ts#otherExport', 'src/shared.ts#sharedHelper']);
+    assert.doesNotMatch(r.stdout, /nenhum símbolo saiu dos testes congelados para src\/shared\.ts/);
+  });
+});
+
 describe('OXB-098: plan check-role', () => {
   it('exact proves titles, prose criteria, deleted/edited existing at the ref, created not existing, verify shape', () => {
     const dir = project();

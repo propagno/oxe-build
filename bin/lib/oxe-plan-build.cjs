@@ -302,7 +302,16 @@ function packEntry(root, task, role, frozenFiles, frozenTests) {
   const moves = Array.isArray(role.moves) ? role.moves.map((m) => ({ from: norm(m.from), to: norm(m.to) })) : [];
   const exact = uniq([...(task.files || []).map(norm), ...deleted, ...created, ...edited, ...moves.flatMap((m) => [m.from, m.to])]).filter((f) => !frozenFiles.has(f));
   const symbols = [];
-  const pushSymbol = (s) => {
+  // 1.23.1 (bench 29/11/2026): a role written with plain names ("symbols": ["createApp", "openDb"]) lost them all
+  // silently and the agent needed `plan pack fix`. A string is a symbol too: "path#name" (or "path:name") names its
+  // file; a bare name belongs to the task's first product file.
+  const firstFile = (task.files || []).map(norm).find((f) => !frozenFiles.has(f)) || null;
+  const pushSymbol = (raw) => {
+    let s = raw;
+    if (typeof s === 'string' && s.trim()) {
+      const m = /^(.+?\.[A-Za-z0-9]+)[#:]([A-Za-z_$][\w$]*)$/.exec(s.trim());
+      s = m ? { name: m[2], path: m[1] } : (firstFile ? { name: s.trim(), path: firstFile } : null);
+    }
     if (!s || typeof s !== 'object' || !s.name || !s.path) return;
     const entrySym = { ...(s.kind ? { kind: String(s.kind) } : {}), name: String(s.name), path: norm(s.path) };
     if (!symbols.some((x) => x.name === entrySym.name && x.path === entrySym.path)) symbols.push(entrySym);

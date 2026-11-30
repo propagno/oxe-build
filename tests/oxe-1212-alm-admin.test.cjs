@@ -179,6 +179,11 @@ describe('OXE-292: the project Bug type and the card priority', () => {
     const dir2 = project();
     const out2 = await op.runtimeAlmAdmin(dir2, null, { action: 'intake', type: 'bug', summary: 'O release quebra no Windows', ref: 'REL-2', http: j2.http, env: ENV });
     assert.equal(out2.type, 'Task');
+    // oxespace 29/11 (OXE-527): the Task says why, in the result and in the dry run
+    assert.match(out2.type_note, /não tem um tipo Bug: vira Task com o label bug/);
+    assert.equal(out.type_note, undefined);
+    const dry = await op.runtimeAlmAdmin(dir2, null, { action: 'intake', type: 'bug', summary: 'O release quebra no Windows', ref: 'REL-9', dryRun: true, http: j2.http, env: ENV });
+    assert.match(dry.planned.type_note, /não tem um tipo Bug/);
   });
 
   it('intake --priority and alm priority set it, validated against the instance and confirmed by GET', async () => {

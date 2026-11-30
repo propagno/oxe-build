@@ -151,7 +151,7 @@ const INSTALL_PROFILES = ['recommended', 'cursor', 'copilot', 'core', 'cli', 'al
 
 /** Layout do repositório: `nested` = só `.oxe/`; `classic` = `oxe/` na raiz + `.oxe/`. */
 /** OXB-230-23: `core` = assets estáticos do install em `.oxe/core/` (raiz `.oxe/` só com o estado do projeto). */
-const INSTALL_REPO_LAYOUTS = ['nested', 'classic', 'core'];
+const INSTALL_REPO_LAYOUTS = ['nested', 'classic', 'core', 'package'];
 
 /** @type {string[]} */
 const INSTALL_OBJECT_KEYS = ['profile', 'repo_layout', 'ide_scope', 'vscode', 'include_commands_dir', 'include_agents_md'];
@@ -2418,6 +2418,18 @@ function suggestProgramStepInner(target, activeSession, activeRun) {
       let delivery = null;
       try { delivery = require('./oxe-journey.cjs').deliveryStep(target, activeSession, phase, { label, program }); } catch { delivery = null; }
       if (delivery) return delivery;
+      // 1.23.1 (bench 29/11/2026): a close that is going to fail on missing human evidence is not the next step
+      let human = [];
+      try { human = operational.pendingHumanEvidence(target, activeSession, phase); } catch { human = []; }
+      if (human.length) {
+        return {
+          step: 'signoff',
+          cursorCmd: `oxe-cc runtime signoff --phase ${phase.id} --criteria ${human.join(',')} --by <quem> --evidence <caminho|url>`,
+          reason: `${label}: verify verde, mas ${human.join(', ')} pedem evidência humana explícita (a SPEC marca esses critérios como julgamento ou prova extra) — o program close reprova sem ela. Quem assina é uma pessoa, não o agente.`,
+          artifacts: programArtifacts,
+          program,
+        };
+      }
       return {
         step: 'program-close',
         cursorCmd: 'oxe-cc runtime program close',

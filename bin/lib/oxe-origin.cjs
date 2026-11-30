@@ -178,7 +178,12 @@ function classify(commit, ocfg, ctx = {}) {
   const msg = String(commit.message || '').replace(/\r\n/g, '\n');
   if (TASK_RE.test(msg)) {
     const tasks = [...msg.matchAll(new RegExp(TASK_RE.source, 'gm'))].map((m) => m[0].replace(/^OXE-Task:\s*/, '').trim());
-    return { ...base, ok: true, kind: 'task', task: tasks[0], ...(tasks.length > 1 ? { tasks } : {}), run: RUN_RE.test(msg) ? RUN_RE.exec(msg)[0].replace(/^OXE-Run:\s*/, '').trim() : null };
+    const run = RUN_RE.test(msg) ? RUN_RE.exec(msg)[0].replace(/^OXE-Run:\s*/, '').trim() : null;
+    // 1.23.1: the task must exist in this checkout's plans when they are readable (taskCatalog)
+    const known = typeof ctx.taskKnown === 'function' ? tasks.map((t) => ctx.taskKnown(t)) : [];
+    const unknown = tasks.filter((t, i) => known[i] === false);
+    if (unknown.length) return { ...base, ok: false, kind: 'task_unknown', task: unknown[0], reason: `OXE-Task: ${unknown.join(', ')} não existe nos planos deste checkout (.oxe/plan/*.role.json, PLAN.json) — trailer sem tarefa de verdade` };
+    return { ...base, ok: true, kind: 'task', task: tasks[0], ...(tasks.length > 1 ? { tasks } : {}), run, ...(typeof ctx.taskKnown !== 'function' || known.some((x) => x !== true) ? { unverified: true } : {}) };
   }
   // OXB-C27-7: the planner's frozen-tests commit (tests of several tasks) is `OXE-Plan: <programa>/<fase>`, not a fake
   // OXE-Task of one task. Accepted only when every file is a test (or a .oxe/ artifact): code still needs a task/quick.
@@ -252,6 +257,46 @@ function commitsFromPr(root, pr, spawn = spawnSync) {
  * `oxe-cc ship check-origin [<#PR>|<range>]`. `target`: "#801" / "801" (a PR), "a..b" (a range) or empty
  * (`<origin.base | origin/main>..HEAD`).
  */
+/**
+ * 1.23.1 (code review of 1.23.0): an `OXE-Task` trailer was accepted by its shape alone, so any commit could claim a
+ * task. When this checkout has the program's plans, the task must exist: `<phase>/T<n>` in that phase's role file
+ * (`.oxe/plan/<phase>.role.json`, task n = the n-th entry) or in PLAN.json; a bare `T<n>` in the current PLAN.json or in
+ * any phase's role file. Returns null when nothing is readable here (a CI checkout without .oxe/): then the trailer is
+ * accepted as before and the result says it was not verified.
+ * @returns {((ref: string) => boolean|null)}
+ */
+function taskCatalog(root) {
+  const oxe = path.join(root, '.oxe');
+  const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+  const byPhase = new Map();
+  const add = (phase, id) => { const k = String(phase || '').toUpperCase(); if (!byPhase.has(k)) byPhase.set(k, new Set()); byPhase.get(k).add(String(id).toUpperCase()); };
+  const planDir = path.join(oxe, 'plan');
+  let files = [];
+  try { files = fs.readdirSync(planDir).filter((f) => /\.role\.json$/i.test(f)); } catch { files = []; }
+  for (const f of files) {
+    const role = readJson(path.join(planDir, f));
+    const tasks = role && Array.isArray(role.tasks) ? role.tasks : [];
+    const phase = f.replace(/\.role\.json$/i, '');
+    tasks.forEach((t, i) => add(phase, (t && t.id) || `T${i + 1}`));
+  }
+  const plan = readJson(path.join(oxe, 'PLAN.json'));
+  const planTasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
+  for (const t of planTasks) if (t && t.id) add(plan.phase || '', t.id);
+  if (!byPhase.size) return null;
+  return (ref) => {
+    const m = /^(?:([A-Za-z][\w.-]*)\/)?(T[\w.-]+)$/.exec(String(ref || '').trim());
+    if (!m) return false;
+    const id = m[2].toUpperCase();
+    // judged only where this checkout has the catalog: a phase with no plan here, or a bare Tn found nowhere, is
+    // unverifiable (null), never a violation — older phases of a project without role files keep passing
+    if (m[1]) {
+      const set = byPhase.get(m[1].toUpperCase());
+      return set ? set.has(id) : null;
+    }
+    return [...byPhase.values()].some((s) => s.has(id)) ? true : null;
+  };
+}
+
 function check(root, options = {}) {
   const config = resolveConfig(root, options.config || {}, options.configFile || null);
   const ocfg = originConfig(config);
@@ -309,7 +354,8 @@ function check(root, options = {}) {
   // a commit cut (origin.since = sha): what that commit already contains is history; needs the commit locally
   const isAncestor = (sha, cut) => { const r = spawn('git', ['merge-base', '--is-ancestor', sha, cut], { cwd: root, windowsHide: true }); return r.status === 0 ? true : r.status === 1 ? false : null; };
   const cutDate = ocfg.since && !isDateCut(ocfg.since) ? (() => { const r = spawn('git', ['log', '-1', '--format=%cI', ocfg.since], { cwd: root, encoding: 'utf8', windowsHide: true }); return r.status === 0 ? String(r.stdout || '').trim() || null : null; })() : null;
-  const results = commits.map((c) => classify(c, ocfg, { quickExists, isAncestor, cutDate, quickStoreSince }));
+  const taskKnown = options.taskKnown !== undefined ? options.taskKnown : taskCatalog(root);
+  const results = commits.map((c) => classify(c, ocfg, { quickExists, isAncestor, cutDate, quickStoreSince, taskKnown }));
   const violations = results.filter((r) => !r.ok);
   return { ok: violations.length === 0, ...source, commits: results.length, by_kind: results.reduce((a, r) => ({ ...a, [r.kind]: (a[r.kind] || 0) + 1 }), {}), results, violations, exempt: ocfg.exempt, since: ocfg.since, exempt_commits_used: results.filter((r) => r.pinned).map((r) => ({ sha: r.sha, reason: r.reason })), quick_unrecorded: results.filter((r) => r.kind === 'quick_unrecorded').map((r) => ({ sha: r.sha, quick: r.quick, reason: r.reason })), config_problems: ocfg.problems };
 }
@@ -360,7 +406,9 @@ function commitMsg(root, file, options = {}) {
   }
   const quick = options.currentQuick || null;
   if (quick) {
-    const trailers = [`OXE-Quick: ${quick.id}`, ...(quick.key ? [`OXE-Card: ${quick.key}`] : [])];
+    // 1.23.1: plus quick.commit_trailers from the config (the same extra trailers as `quick commit`)
+    const extra = (config && config.quick && Array.isArray(config.quick.commit_trailers) ? config.quick.commit_trailers : []).map((t) => String(t).trim()).filter((t) => /^[A-Za-z][\w-]*:\s+\S/.test(t) && !text.includes(t));
+    const trailers = [`OXE-Quick: ${quick.id}`, ...(quick.key ? [`OXE-Card: ${quick.key}`] : []), ...extra];
     fs.writeFileSync(file, appendTrailers(text, trailers));
     return { ok: true, appended: trailers };
   }
@@ -377,4 +425,4 @@ function commitMsg(root, file, options = {}) {
   return { ok: false, reason: 'commit sem origem: abra um quick (oxe-cc quick <KEY> "<objetivo>") ou rode a tarefa por oxe-cc runtime execute. Isenções só em origin.exempt (.oxe/config.json)' };
 }
 
-module.exports = { resolveConfig, originConfig, classify, check, commitsFromGit, commitsFromPr, commitMsg, planTrailerVerdict, appendTrailers, unquoteGitPath, underPaths, TASK_RE, QUICK_RE, CARD_RE };
+module.exports = { resolveConfig, originConfig, classify, check, taskCatalog, commitsFromGit, commitsFromPr, commitMsg, planTrailerVerdict, appendTrailers, unquoteGitPath, underPaths, TASK_RE, QUICK_RE, CARD_RE };

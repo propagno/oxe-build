@@ -70,4 +70,14 @@ describe('OXB-123: spec probe', () => {
     op.runtimeSignoff(dir, null, { phase: 'F1', criteria: ids.join(','), by: 'po', evidence: 'docs/revisao.md' });
     assert.doesNotMatch(reasons(), /needs_human/);
   });
+
+  it('1.23.1 (bench 29/11): pendingHumanEvidence lists what the close will refuse, and clears with the sign-off', () => {
+    const dir = project();
+    op.runtimeSpecProbe(dir, null, {});
+    const phase = { id: 'F1', acceptance: ['A1', 'A2'] };
+    const pending = op.pendingHumanEvidence(dir, null, phase);
+    assert.ok(pending.includes('N1'), pending.join(','));
+    op.runtimeSignoff(dir, null, { phase: 'F1', criteria: pending.join(','), by: 'po', evidence: 'docs/revisao.md' });
+    assert.deepEqual(op.pendingHumanEvidence(dir, null, phase), []);
+  });
 });

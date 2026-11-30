@@ -35,6 +35,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 /**
  * The canonical stages of a card, in order. Each project maps them to its own board's column names (alm.states); a
@@ -96,6 +97,8 @@ function almConfig(config, options = {}) {
     dry_run: a.dry_run === true,
     // OXB-G13: write only with an explicit --apply; without it every writing command is a simulation
     require_apply: a.require_apply === true,
+    // 1.23.1: the same comment text on the same card within N minutes is not posted twice (0 = off)
+    comment_dedupe_minutes: a.comment_dedupe_minutes != null ? Number(a.comment_dedupe_minutes) : 10,
     // the intake label: ref-<program>-<ref> (default; push refs like F2-T5 repeat across programs) or, with "plain",
     // ref-<ref> for intake ids that are unique by themselves (ref-TOKENS-1-CAMADA, the board convention)
     ref_label: a.ref_label === "plain" ? "plain" : "program",
@@ -205,17 +208,60 @@ function almDoctor(cfg, options = {}) {
  * keep the revoked one and Jira answers 404. Names (never values) of the credential vars whose process value differs
  * from the User-scope one. Only for the real process env on Windows (or an injected `userEnv(name)` reader).
  */
+/** Reads one variable of the Windows User scope (HKCU\Environment); null when absent or unreadable. */
+function readUserEnvVar(name) {
+  const r = require('child_process').spawnSync('reg', ['query', 'HKCU\\Environment', '/v', name], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  if (r.status !== 0) return null;
+  const m = new RegExp(`^\\s*${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.*)$`, 'mi').exec(String(r.stdout || ''));
+  return m ? m[1].trim() : null;
+}
+
+// One registry read per variable per process (oxespace 29/11, item 10)
+const userEnvCache = new Map();
+function cachedUserEnvVar(name) {
+  if (!userEnvCache.has(name)) {
+    let v = null;
+    try { v = readUserEnvVar(name); } catch { v = null; }
+    userEnvCache.set(name, v);
+  }
+  return userEnvCache.get(name);
+}
+
+/**
+ * oxespace 29/11 (item 10): the credentials are read at call time. When the caller passes no env (the real
+ * process.env) on Windows, a User-scope value that differs from the process one wins, so a token renewed after this
+ * terminal opened is the one sent. An explicit `options.env` (tests, SDK) is used as is. `options.userEnv(name)`
+ * injects the reader (tests); without it the registry is read once per variable per process. Falls back silently.
+ */
+function credentialEnv(names, options = {}) {
+  // the runtime layers hand down `options.env || process.env`: the real process env is not an explicit one
+  if (options.env && options.env !== process.env) return options.env;
+  // a hermetic child process (a test that spawns the CLI) can turn the User-scope read off
+  if (process.env.OXE_ALM_USER_ENV === '0' && typeof options.userEnv !== 'function') return process.env;
+  const reader = typeof options.userEnv === 'function'
+    ? options.userEnv
+    : (options.platform || process.platform) === 'win32' ? cachedUserEnvVar : null;
+  if (!reader) return process.env;
+  let out = null;
+  for (const name of names) {
+    let user = null;
+    try { user = reader(name); } catch { user = null; }
+    if (user != null && user !== '' && String(user) !== String(process.env[name] ?? '')) {
+      if (!out) out = { ...process.env };
+      out[name] = String(user);
+    }
+  }
+  return out || process.env;
+}
+
+const jiraCredNames = (cfg) => [cfg.p.site_env || 'JIRA_SITE', cfg.p.email_env || 'JIRA_EMAIL', cfg.p.token_env || 'JIRA_API_TOKEN'];
+
 function staleCredentialNames(credEnv) {
   if (!credEnv || !Array.isArray(credEnv.names)) return [];
   const reader = typeof credEnv.userEnv === 'function'
     ? credEnv.userEnv
     : process.platform === 'win32' && credEnv.env === process.env
-      ? (name) => {
-        const r = require('child_process').spawnSync('reg', ['query', 'HKCU\\Environment', '/v', name], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
-        if (r.status !== 0) return null;
-        const m = new RegExp(`^\\s*${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.*)$`, 'mi').exec(String(r.stdout || ''));
-        return m ? m[1].trim() : null;
-      }
+      ? readUserEnvVar
       : null;
   if (!reader) return [];
   const out = [];
@@ -325,6 +371,21 @@ function jiraProvider(cfg, env, ctx) {
       }
       return out;
     },
+    // 1.23.1 (oxespace 29/11): `alm search` — read-only, to look for a duplicate before an intake
+    async searchByJql(jql, { max = 50 } = {}) {
+      const out = [];
+      let token = null;
+      for (let page = 0; page < 10 && out.length < max; page += 1) {
+        const r = await request(c, 'GET', `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,labels,issuetype&maxResults=${Math.min(100, max)}${token ? `&nextPageToken=${encodeURIComponent(token)}` : ''}`);
+        for (const i of (r && r.issues) || []) {
+          const f = i.fields || {};
+          out.push({ key: i.key, summary: f.summary || '', status: f.status ? f.status.name : null, type: f.issuetype ? f.issuetype.name : null, labels: f.labels || [], url: keyUrl(i.key) });
+        }
+        token = r && r.nextPageToken ? r.nextPageToken : null;
+        if (!token || (r && r.isLast)) break;
+      }
+      return out.slice(0, max);
+    },
     async findByLabel(label) {
       const jql = `project = "${project}" AND labels = "${label}"`;
       const r = await request(c, 'GET', `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status&maxResults=2`);
@@ -374,7 +435,8 @@ function jiraProvider(cfg, env, ctx) {
       const after = await this.status(key);
       return { changed: true, status: after };
     },
-    async comment(key, text) { await request(c, 'POST', `${site}/rest/api/3/issue/${key}/comment`, { body: adf(text) }); },
+    // `alm comment` text is Markdown (oxespace 29/11: backticks arrived literally): **bold**, `code`, lists, ``` blocks
+    async comment(key, text, opts = {}) { await request(c, 'POST', `${site}/rest/api/3/issue/${key}/comment`, { body: opts.markdown ? require('./oxe-alm-refine.cjs').mdToAdf(text) : adf(text) }); },
     async link(key, otherKey, type = 'Relates') { await request(c, 'POST', `${site}/rest/api/3/issueLink`, { type: { name: type }, inwardIssue: { key }, outwardIssue: { key: otherKey } }); },
     /** OxeSpace 15/11 (alm supersede): the link types the site has, the issue's links and the close transition. */
     async linkTypes() {
@@ -541,7 +603,7 @@ function queueProvider(cfg) {
 
 /** A raw Jira REST context ({ request(method, url, body), site }) with the same auth, retries and backoff. */
 function jiraRest(cfg, options = {}) {
-  const env = options.env || process.env;
+  const env = credentialEnv(jiraCredNames(cfg), options);
   const site = String(env[cfg.p.site_env || 'JIRA_SITE'] || '').replace(/\/+$/, '');
   const auth = Buffer.from(`${env[cfg.p.email_env || 'JIRA_EMAIL']}:${env[cfg.p.token_env || 'JIRA_API_TOKEN']}`).toString('base64');
   const c = { http: options.http || fetchHttp, sleep: options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))), retries: options.retries, readOnly: isDry(cfg, options), credEnv: { env, names: [cfg.p.email_env || 'JIRA_EMAIL', cfg.p.token_env || 'JIRA_API_TOKEN'], userEnv: options.userEnv }, headers: { Authorization: `Basic ${auth}`, Accept: 'application/json', 'Content-Type': 'application/json' } };
@@ -571,7 +633,7 @@ function provider(cfg, options = {}) {
   if (cfg.provider === 'gitlab-issues') {
     return require('./oxe-alm-vcs.cjs').gitlabIssuesProvider(cfg, { ...options, readOnly: isDry(cfg, options) });
   }
-  const env = options.env || process.env;
+  const env = cfg.provider === 'jira' ? credentialEnv(jiraCredNames(cfg), options) : (options.env || process.env);
   const ctx = { http: options.http || fetchHttp, sleep: options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))), retries: options.retries, readOnly: isDry(cfg, options), userEnv: options.userEnv };
   return cfg.provider === 'jira' ? jiraProvider(cfg, env, ctx) : azureProvider(cfg, env, ctx);
 }
@@ -1280,7 +1342,7 @@ async function relateItems(programDir, cfg, refOrKey, others, options = {}) {
   let current = [];
   if (cfg.provider === 'jira' && typeof prov.read === 'function') {
     try {
-      const r = await (options.rest || jiraRest(cfg, options)).request('GET', `${String((options.env || process.env)[cfg.p.site_env || 'JIRA_SITE'] || '').replace(/\/+$/, '')}/rest/api/3/issue/${item.key}?fields=issuelinks`);
+      const r = await (options.rest || jiraRest(cfg, options)).request('GET', `${String(credentialEnv(jiraCredNames(cfg), options)[cfg.p.site_env || 'JIRA_SITE'] || '').replace(/\/+$/, '')}/rest/api/3/issue/${item.key}?fields=issuelinks`);
       current = ((r && r.fields && r.fields.issuelinks) || []).map((l) => (l.outwardIssue || l.inwardIssue || {}).key).filter(Boolean);
     } catch { current = []; }
   }
@@ -1324,7 +1386,23 @@ async function comment(programDir, cfg, refOrKey, text, options = {}) {
     enqueue(programDir, [{ id: `comment:${link.ref}:${Date.now().toString(36)}`, op: 'comment', ref: link.ref, key: link.key, comments: [String(text)] }]);
     return { ref: link.ref, key: link.key, queued: true };
   }
-  await prov.comment(link.key, String(text));
+  // oxespace 29/11 (lane A): a rerun of the same `alm comment` posted a DUPLICATE on OXE-572. The same text on the same
+  // card within alm.comment_dedupe_minutes (default 10) is not posted again, unless options.force.
+  const ledgerFile = path.join(programDir, 'alm-comments.ndjson');
+  const digest = crypto.createHash('sha256').update(String(text).replace(/\r\n/g, '\n').trim()).digest('hex').slice(0, 16);
+  const windowMs = Math.max(0, Number(cfg.comment_dedupe_minutes != null ? cfg.comment_dedupe_minutes : 10)) * 60_000;
+  if (!options.force && windowMs > 0) {
+    let rows = [];
+    try { rows = fs.readFileSync(ledgerFile, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { rows = []; }
+    const now = Date.now();
+    const twin = rows.reverse().find((r) => r.key === link.key && r.hash === digest && now - Date.parse(r.at) < windowMs);
+    if (twin) return { ref: link.ref, key: link.key, commented: false, duplicate: true, previous_at: twin.at };
+  }
+  await prov.comment(link.key, String(text), { markdown: options.markdown === true });
+  try {
+    fs.mkdirSync(programDir, { recursive: true });
+    fs.appendFileSync(ledgerFile, `${JSON.stringify({ key: link.key, hash: digest, at: new Date().toISOString() })}\n`);
+  } catch { /* the comment is posted; the ledger is only the duplicate guard */ }
   return { ref: link.ref, key: link.key, commented: true };
 }
 
@@ -1337,4 +1415,4 @@ function keyFor(programDir, cfg, phase, taskId) {
   return l.key;
 }
 
-module.exports = { almConfig, checkConfig, almDoctor, jiraRest, isWriter, writerError, withWriteLock, comment, provider, readQueue, pendingOps, enqueue, ack, dropEnsure, push, almPush: push, sync, move, almMove: move, stagesFromEvents, reportDefect, almDefect: reportDefect, links, addLink, readState, keyFor, refLabel, taskRef, oldRefs, perPhase, STAGES, STAGE_INFO, STAGE_ALIASES, canonStage, adf, request, isDry, warnApply, resolveItem, linkPr, labelItem, relateItems, setItemVersion, setItemSummary, supersede, moveForward, stageAtOrPast, addPending, listPending, applyPending, pendingFile };
+module.exports = { almConfig, checkConfig, almDoctor, credentialEnv, jiraRest, isWriter, writerError, withWriteLock, comment, provider, readQueue, pendingOps, enqueue, ack, dropEnsure, push, almPush: push, sync, move, almMove: move, stagesFromEvents, reportDefect, almDefect: reportDefect, links, addLink, readState, keyFor, refLabel, taskRef, oldRefs, perPhase, STAGES, STAGE_INFO, STAGE_ALIASES, canonStage, adf, request, isDry, warnApply, resolveItem, linkPr, labelItem, relateItems, setItemVersion, setItemSummary, supersede, moveForward, stageAtOrPast, addPending, listPending, applyPending, pendingFile };

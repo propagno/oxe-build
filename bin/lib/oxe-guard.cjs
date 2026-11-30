@@ -74,6 +74,37 @@ function writeTargetsOfShell(cmd) {
 }
 
 /**
+ * 1.23.1 (bench 29/11/2026): approvals belong to a person. The agent approved its own SPEC criteria (sign-offs
+ * N1–N24 with `--by po`) because the CLI accepts any `--by`. A pre-tool hook only sees the AGENT's tool calls — what
+ * the person runs in their own terminal, or with `!` in Claude Code, never passes through it — so blocking these
+ * commands here leaves them to the person without blocking the person.
+ */
+const HUMAN_ONLY = [
+  { id: 'spec_approve', re: /\bspec\s+approve\b/i, what: 'aprovar a SPEC' },
+  { id: 'signoff', re: /\bruntime\s+signoff\b|\bsignoff\s+--phase\b/i, what: 'assinar o aceite humano' },
+  { id: 'decision_confirm', re: /\bdecision\s+confirm\b/i, what: 'confirmar uma decisão' },
+  { id: 'gate_resolve', re: /\bgates?\s+resolve\b/i, what: 'resolver um gate' },
+  { id: 'accept_exception', re: /\s--accept-[a-z-]+\b/i, what: 'aceitar uma exceção (--accept-*)' },
+  // 1.23.1 (OxeSpace 29/11): approving a change to a FROZEN acceptance test (`oxe-cc cr approve <id> --by po|tl`)
+  { id: 'test_cr_approve', re: /\bcr\s+approve\b/i, what: 'aprovar a mudança de um teste congelado (cr approve)' },
+  // a decision recorded in the PO's / TL's name (`oxe-cc decision "<texto>" --by po|tl`); the agent proposes with
+  // `decision add --proposed` instead. The subcommands (add, list, status, …) keep their own rules.
+  { id: 'decision_by_person', re: /\bdecision\s+(?!(?:add|list|status|import|publish|confirm)\b)[\s\S]*?--by[\s=]+["']?(?:po|tl|product-owner|tech-lead)\b/i, what: 'registrar uma decisão em nome do PO/TL' },
+];
+// an invocation of the OXE CLI: `oxe-cc`, `npx oxe-cc[@v]`, or `node …/oxe-cc/bin/oxe-cc.js`
+const OXE_CLI = /(?:^|[\s;&|(/\\"'])oxe-cc(?:@[\w.-]+)?(?:\.cmd)?(?=[\s"']|$)|oxe-cc[\\/]bin[\\/]oxe-cc\.js/i;
+
+/** @returns {{ block: boolean, rule?: string, reason?: string }} for a shell command run by the agent. */
+function humanOnly(cmd, guards = {}) {
+  if (guards.human_only === false) return { block: false };
+  const text = String(cmd || '');
+  if (!OXE_CLI.test(text)) return { block: false };
+  const hit = HUMAN_ONLY.find((r) => r.re.test(text));
+  if (!hit) return { block: false };
+  return { block: true, rule: `human_only:${hit.id}`, reason: `${hit.what} é decisão da pessoa, não do agente. Mostre o comando ao usuário e peça que ele mesmo rode (no Claude Code: ! ${text.trim()}) — não tente de outro jeito.` };
+}
+
+/**
  * The decision for one tool call. @returns {{ block: boolean, rule?: string, reason?: string }}
  */
 function decide(call, ctx) {
@@ -107,6 +138,8 @@ function decide(call, ctx) {
   }
   if (SHELL_TOOLS.has(tool)) {
     const cmd = String(input.command || '');
+    const human = humanOnly(cmd, guards);
+    if (human.block) return human;
     const c = denyCmd.find((r) => r.re.test(cmd));
     if (c) return { block: true, rule: c.id, reason: `regra ${c.id}: comando proibido — ${c.message}` };
     for (const p of shellPaths(cmd)) {
@@ -161,7 +194,10 @@ function main() {
     const root = pi >= 0 ? path.resolve(argv[pi + 1]) : findProjectRoot(call.cwd);
     const config = loadConfig(root);
     if (config.guards && config.guards.enabled === false) process.exit(0);
-    const d = decide(call, { root, config });
+    // --human-only: the narrow hook `guards install` puts by default (only the approvals rule)
+    const d = argv.includes('--human-only')
+      ? (SHELL_TOOLS.has(String(call.tool_name || '')) ? humanOnly((call.tool_input || {}).command, config.guards || {}) : { block: false })
+      : decide(call, { root, config });
     if (d.block) {
       recordBlock(root, call, d);
       process.stderr.write(`OXE guard: ${d.reason}\n`);
@@ -175,6 +211,62 @@ function main() {
   }
 }
 
+/**
+ * 1.23.1: puts (or removes) the narrow approvals hook — `oxe-guard.cjs --human-only` as a PreToolUse on the shell
+ * tools — in <projectDir>/.claude/settings.json, keeping every other setting. Idempotent. With the full guards
+ * (`guards install --claude-guards`) the rule is already inside them, so the narrow hook is left out.
+ * @returns {{ changed: boolean, file: string }}
+ */
+function ensureApprovalGuard(projectDir, { remove = false } = {}) {
+  const file = path.join(projectDir, '.claude', 'settings.json');
+  let settings = {};
+  try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { settings = {}; }
+  const pre = settings.hooks && Array.isArray(settings.hooks.PreToolUse) ? settings.hooks.PreToolUse : [];
+  const cmdOf = (x) => String((x && x.command) || '');
+  const isNarrow = (h) => h && Array.isArray(h.hooks) && h.hooks.some((x) => cmdOf(x).includes('oxe-guard.cjs') && cmdOf(x).includes('--human-only'));
+  const isFull = (h) => h && Array.isArray(h.hooks) && h.hooks.some((x) => cmdOf(x).includes('oxe-guard.cjs') && !cmdOf(x).includes('--human-only'));
+  const rest = pre.filter((h) => !isNarrow(h));
+  const want = !remove && !pre.some(isFull);
+  const slash = (p) => p.split(path.sep).join('/');
+  const script = slash(path.join(__dirname, 'oxe-guard.cjs'));
+  const command = `node "${script}" --human-only --project "${slash(path.resolve(projectDir))}"`;
+  const next = want ? [...rest, { matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command }] }] : rest;
+  if (JSON.stringify(next) === JSON.stringify(pre)) return { changed: false, file };
+  settings.hooks = { ...(settings.hooks || {}), PreToolUse: next };
+  if (!settings.hooks.PreToolUse.length) delete settings.hooks.PreToolUse;
+  if (!Object.keys(settings.hooks).length) delete settings.hooks;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+  return { changed: true, file };
+}
+
+/**
+ * 1.23.1 (bench 29/11/2026): a change request typed into `/oxe` was implemented straight in the conversation — no
+ * CR, no commit, a frozen test edited — although the router workflow forbids it in its first lines. A rule in a
+ * prompt is advice; the origin guard (a Stop hook, `oxe-origin-guard.cjs`) is not, and in the lean bench v2 it turned
+ * the same request into CR + quick + commit. It shipped only with `--claude-guards`; this puts it with the Claude
+ * install too. Idempotent; keeps every other Stop hook; `remove` takes it out.
+ * @returns {{ changed: boolean, file: string }}
+ */
+function ensureOriginGuard(projectDir, { remove = false } = {}) {
+  const file = path.join(projectDir, '.claude', 'settings.json');
+  let settings = {};
+  try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { settings = {}; }
+  const stop = settings.hooks && Array.isArray(settings.hooks.Stop) ? settings.hooks.Stop : [];
+  const ours = (h) => h && Array.isArray(h.hooks) && h.hooks.some((x) => String((x && x.command) || '').includes('oxe-origin-guard.cjs'));
+  const rest = stop.filter((h) => !ours(h));
+  const slash = (p) => p.split(path.sep).join('/');
+  const command = `node "${slash(path.join(__dirname, 'oxe-origin-guard.cjs'))}" --project "${slash(path.resolve(projectDir))}"`;
+  const next = remove ? rest : [...rest, { hooks: [{ type: 'command', command }] }];
+  if (JSON.stringify(next) === JSON.stringify(stop)) return { changed: false, file };
+  settings.hooks = { ...(settings.hooks || {}), Stop: next };
+  if (!settings.hooks.Stop.length) delete settings.hooks.Stop;
+  if (!Object.keys(settings.hooks).length) delete settings.hooks;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+  return { changed: true, file };
+}
+
 if (require.main === module) main();
 
-module.exports = { decide, shellPaths, writeTargetsOfShell, globRe, findProjectRoot };
+module.exports = { decide, humanOnly, HUMAN_ONLY, ensureApprovalGuard, ensureOriginGuard, shellPaths, writeTargetsOfShell, globRe, findProjectRoot };

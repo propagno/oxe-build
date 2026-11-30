@@ -37,7 +37,8 @@ function mkGitRepo(prefix = 'oxe-1222-a6-') {
 describe('A6 — OXB-222-06: Windows & CLI reliability fixes from v1.22.0 bench', () => {
   it('OXB-222-06: commitExactContent batches update-index --index-info with index.lock retry', () => {
     // 1. Structural & runtime guarantee: uses --index-info batching + index.lock retry helper
-    const opSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'bin', 'lib', 'oxe-operational.cjs'), 'utf8');
+    // the facade and the modules extracted from it (bin/lib/operational/)
+    const opSrc = [path.resolve(__dirname, '..', '..', 'bin', 'lib', 'oxe-operational.cjs'), ...fs.readdirSync(path.resolve(__dirname, '..', '..', 'bin', 'lib', 'operational')).map((f) => path.resolve(__dirname, '..', '..', 'bin', 'lib', 'operational', f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const fnIdx = opSrc.indexOf('function commitExactContent(');
     assert.ok(fnIdx > 0, 'commitExactContent must exist');
     const fnSlice = opSrc.slice(fnIdx, fnIdx + 4500);
@@ -81,7 +82,8 @@ describe('A6 — OXB-222-06: Windows & CLI reliability fixes from v1.22.0 bench'
     assert.equal(initRes.status, 1, `runtime program init on missing ROADMAP must exit 1, got ${initRes.status}`);
 
     // 2. runtimeProgramClose computes complexityAlarms at most once per close
-    const opSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'bin', 'lib', 'oxe-operational.cjs'), 'utf8');
+    // the facade and the modules extracted from it (bin/lib/operational/)
+    const opSrc = [path.resolve(__dirname, '..', '..', 'bin', 'lib', 'oxe-operational.cjs'), ...fs.readdirSync(path.resolve(__dirname, '..', '..', 'bin', 'lib', 'operational')).map((f) => path.resolve(__dirname, '..', '..', 'bin', 'lib', 'operational', f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const closeIdx = opSrc.indexOf('function runtimeProgramClose(');
     const nextFnIdx = opSrc.indexOf('function acceptanceAmendmentsSection(', closeIdx);
     assert.ok(closeIdx > 0 && nextFnIdx > closeIdx);

@@ -2,6 +2,12 @@
 
 const COMMAND_NAME = /^[a-z][a-z0-9-]*$/;
 
+/**
+ * A handler returns FALL_THROUGH when none of its branches took the command: the caller then goes on with its own
+ * dispatch, as it did when those branches were inline `if (command === …)` blocks in bin/oxe-cc.js.
+ */
+const FALL_THROUGH = Symbol.for('oxe-cc.command.fall-through');
+
 function createCommandRegistry(definitions = []) {
   const commands = new Map();
   for (const definition of definitions) {
@@ -28,4 +34,4 @@ function createCommandRegistry(definitions = []) {
   });
 }
 
-module.exports = { createCommandRegistry };
+module.exports = { createCommandRegistry, FALL_THROUGH };

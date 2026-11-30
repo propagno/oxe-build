@@ -270,7 +270,8 @@ describe('A13 — Higiene operacional segura de worktrees (OXB-222-13)', () => {
       assert.equal(fs.existsSync(activeWt), true);
 
       // Verify runtimeProgramClose source invokes runPostCloseWorktreeHygiene and attaches worktree_hygiene
-      const opSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'bin', 'lib', 'oxe-operational.cjs'), 'utf8');
+      // the facade and the modules extracted from it (bin/lib/operational/)
+      const opSrc = [path.resolve(__dirname, '..', '..', 'bin', 'lib', 'oxe-operational.cjs'), ...fs.readdirSync(path.resolve(__dirname, '..', '..', 'bin', 'lib', 'operational')).map((f) => path.resolve(__dirname, '..', '..', 'bin', 'lib', 'operational', f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
       assert.match(opSrc, /runPostCloseWorktreeHygiene/);
       assert.match(opSrc, /worktree_hygiene/);
     } finally {

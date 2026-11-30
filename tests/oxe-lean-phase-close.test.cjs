@@ -224,14 +224,19 @@ describe('lean 2.1: the short workflow variant is the one resolved under profile
     assert.match(norm(cli(lean, 'workflow', 'path', 'execute').stdout), /oxe\/workflows\/lean\/execute\.md$/);
     assert.match(norm(cli(lean, 'workflow', 'path', 'plan', '--full').stdout), /oxe\/workflows\/plan\.md$/);
     assert.match(norm(cli(lean, 'workflow', 'path', 'spec').stdout), /oxe\/workflows\/lean\/spec\.md$/);
-    assert.match(norm(cli(lean, 'workflow', 'path', 'verify').stdout), /oxe\/workflows\/verify\.md$/);
+    // 1.23.1: verify and ship have the lean variant too (the full verify.md was 30 KB read on every lean /oxe-verify)
+    assert.match(norm(cli(lean, 'workflow', 'path', 'verify').stdout), /oxe\/workflows\/lean\/verify\.md$/);
+    assert.match(norm(cli(lean, 'workflow', 'path', 'ship').stdout), /oxe\/workflows\/lean\/ship\.md$/);
+    assert.match(norm(cli(lean, 'workflow', 'path', 'verify', '--full').stdout), /oxe\/workflows\/verify\.md$/);
+    assert.match(norm(cli(lean, 'workflow', 'path', 'quick').stdout), /oxe\/workflows\/quick\.md$/, 'a workflow with no lean variant stays the full one');
     assert.match(norm(cli(full, 'workflow', 'path', 'plan').stdout), /oxe\/workflows\/plan\.md$/);
   });
 
   it('the wrappers of plan and execute point to the lean variant; the lean plan reads a fraction of the full one', () => {
     const root = path.join(__dirname, '..');
-    for (const slug of ['spec', 'plan', 'execute']) assert.match(fs.readFileSync(path.join(root, '.cursor', 'commands', `oxe-${slug}.md`), 'utf8'), /Variante enxuta/);
-    assert.doesNotMatch(fs.readFileSync(path.join(root, '.cursor', 'commands', 'oxe-verify.md'), 'utf8'), /Variante enxuta/);
+    for (const slug of ['spec', 'plan', 'execute', 'verify', 'ship']) assert.match(fs.readFileSync(path.join(root, '.cursor', 'commands', `oxe-${slug}.md`), 'utf8'), /Variante enxuta/);
+    assert.doesNotMatch(fs.readFileSync(path.join(root, '.cursor', 'commands', 'oxe-quick.md'), 'utf8'), /Variante enxuta/);
+    assert.ok(fs.statSync(path.join(root, 'oxe', 'workflows', 'lean', 'verify.md')).size < fs.statSync(path.join(root, 'oxe', 'workflows', 'verify.md')).size / 5);
     const size = (rel) => fs.statSync(path.join(root, 'oxe', 'workflows', rel)).size;
     assert.ok(size('lean/plan.md') < size('plan.md') / 5, 'lean/plan.md must stay under a fifth of plan.md');
     assert.ok(size('lean/plan.md') < 8 * 1024 && size('lean/execute.md') < 8 * 1024);

@@ -32,16 +32,18 @@ Execute na sua IDE (Cursor, Copilot, Claude Code, etc.):
 
 O router lê STATE.md e sugere exatamente um próximo passo. Siga a recomendação.
 
-**Sequência mínima completa:**
+**Sequência mínima completa** (a trilha principal; num repositório que já tem código, o `/oxe-spec` mapeia o que precisa):
 
 ```
-/oxe        → descobre onde você está
-/oxe-scan   → mapeia o codebase em .oxe/codebase/
-/oxe-spec   → gera SPEC.md com critérios de aceite
-/oxe-plan   → gera PLAN.md com ondas e tarefas
-/oxe-execute → implementa a onda atual
-/oxe-verify  → valida os critérios do SPEC
+/oxe         → descobre onde você está e qual é o próximo passo
+/oxe-spec    → perguntas, requisitos, critérios de aceite e roteiro (SPEC.md, ROADMAP.md)
+/oxe-plan    → tarefas por onda, com os testes de aceite congelados antes do código
+/oxe-execute → implementa e commita por tarefa
+/oxe-verify  → valida os critérios da SPEC
+/oxe-ship    → PR, CI e merge (ou --local: só o commit)
 ```
+
+Com o profile `lean` (`"profile": "lean"` no `.oxe/config.json`), o `/oxe-execute` também fecha a fase (`oxe-cc phase close`): verify, regressão e commit de fechamento. Aprovações (`spec approve`, sign-off, `--accept-*`) são suas: no Claude Code o agente é bloqueado nelas e mostra o comando para você rodar com `!`.
 
 Para uma tarefa pequena (S/M), use o modo rápido:
 
@@ -53,7 +55,7 @@ Para uma tarefa pequena (S/M), use o modo rápido:
 
 ## 3. Quando usar runtime-first
 
-Se o projeto tem o runtime compilado (`lib/runtime/index.js`), os comandos enterprise ficam disponíveis:
+O pacote `oxe-cc` já traz o runtime compilado, então estes comandos funcionam em qualquer projeto instalado:
 
 ```bash
 # Verificação formal com manifesto de evidências
@@ -69,7 +71,6 @@ npx oxe-cc runtime promote --dir . --target pr_draft
 npx oxe-cc runtime recover --dir . --run-id <id>
 ```
 
-Se o runtime não estiver compilado, os comandos OXE continuam funcionando no modo legado — sem perda de UX.
 
 ---
 
