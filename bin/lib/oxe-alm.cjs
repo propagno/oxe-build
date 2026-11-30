@@ -129,7 +129,10 @@ function almConfig(config, options = {}) {
     // The stages the OXE moves. A repository that already moves PR / train / tag (e.g. a GitHub Action) keeps only
     // what it does not cover: "track": ["in_progress"].
     track: Array.isArray(a.track) ? a.track.map((s) => canonStage(String(s))).filter((s) => STAGES.includes(s)) : STAGES.slice(),
-    states: { ...DEFAULT_STATES[provider], ...canonStates(a.states) },
+    // oxespace-9a 30/11: a project that maps its own states (a 3-column next-gen board) got the default review →
+    // "In Review" merged in, and alm doctor failed on a stage it never mapped. CONFIG.md says a stage without a column
+    // is skipped: with alm.states set, only its stages count; the defaults apply only when there is no alm.states.
+    states: a.states && typeof a.states === 'object' && Object.keys(a.states).length ? canonStates(a.states) : { ...DEFAULT_STATES[provider] },
     // optional WIP limits per stage (warning only, in alm metrics): { "in_progress": 5 }
     wip: a.wip && typeof a.wip === 'object' ? canonStates(a.wip) : {},
     p,

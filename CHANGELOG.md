@@ -24,6 +24,7 @@ Lacunas do uso real da 1.23.1 no OxeSpace, durante a reta final da 1.6.3: o sync
 - `alm intake --template <story|bug|task|epic>` imprime o esqueleto que o lint aceita. Não grava nada nem precisa do ALM configurado.
 - O `Teste:` (e o `Risco:`) de um critério é lido depois de qualquer separador (`·`, `.`, `—`, `-`, `;`, `|`) ou na linha seguinte. `--fix-lint` normaliza o separador no arquivo do `--from`.
 - `alm intake --type bug` num projeto sem o tipo Bug diz "projeto … sem tipo Bug: criado como Task + rótulo bug", e o JSON traz `type_fallback`. O `alm doctor` lista os tipos de item do projeto.
+- Com `alm.states` no config, só as etapas mapeadas contam. Uma etapa sem coluna é pulada, como o CONFIG.md já dizia. Antes, os padrões do provedor eram misturados à lista: num quadro de 3 colunas, o `review → "In Review"` padrão entrava sem ter sido mapeado e reprovava o `alm doctor`. Sem `alm.states`, os padrões continuam valendo.
 
 ## [1.23.1] — 2026-11-29
 
